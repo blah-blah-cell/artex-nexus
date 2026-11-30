@@ -94,9 +94,9 @@ func TestScanSourceSinksRedactionAndNoiseReduction(t *testing.T) {
 		"import subprocess, pickle, yaml",
 		"subprocess.run(cmd, shell=True)",
 		"pickle.loads(data)",
-		"yaml.load(raw, Loader=yaml.SafeLoader)", // safe: must NOT flag
+		"yaml.load(raw, Loader=yaml.SafeLoader)",                      // safe: must NOT flag
 		`cursor.execute("SELECT * FROM users WHERE id = %s", (uid,))`, // parameterized: must NOT flag
-		`TOKEN = "ghp_123456789012345678901234567890123456"`,         // must flag AND redact!
+		`TOKEN = "ghp_123456789012345678901234567890123456"`,          // must flag AND redact!
 	}, "\n")
 	_ = os.WriteFile(pyFile, []byte(pyCode), 0o600)
 	outside := filepath.Join(tmp, "secret.env")

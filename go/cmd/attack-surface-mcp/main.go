@@ -48,8 +48,8 @@ var sinkRules = []sinkRule{
 	},
 	{
 		ID: "DYNAMIC_SQL_CONCAT", CWE: "CWE-89", Severity: "HIGH", Confidence: "medium",
-		Title:   "Dynamic SQL query formatting or concatenation (check parameterization)",
-		Exts:    extSet(".py", ".js", ".ts", ".go", ".java", ".php", ".rb", ".cs"),
+		Title: "Dynamic SQL query formatting or concatenation (check parameterization)",
+		Exts:  extSet(".py", ".js", ".ts", ".go", ".java", ".php", ".rb", ".cs"),
 		// Avoid flagging parameterized %s placeholders (psycopg2/MySQLdb); match concatenation, template interpolation, .format, f-strings, or % formatting.
 		Pattern: regexp.MustCompile(`(?i)(f["']\s*(SELECT|INSERT|UPDATE|DELETE)\b[^"']*\{|(SELECT|INSERT|UPDATE|DELETE)\s+.{0,80}(\+\s*[a-zA-Z_][a-zA-Z0-9_]*|\$\{|\.format\s*\(|["']\s*%\s*[a-zA-Z_(]))`),
 	},

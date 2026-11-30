@@ -106,7 +106,7 @@ You operate inside **ARTEX-Nexus** with four compiled Streamable HTTP MCP server
         "planner" => format!(
             r#"
 ### ARTEX-Nexus Planning & Parallel Fan-Out Rules
-- **Parallel saturation (CRITICAL):** Whenever multiple independent untested subdomains, endpoints, JS bundles, OpenAPI specs, or vulnerability hypotheses exist and concurrent workers are available, **emit 2–3 non-overlapping intents in the same planning round** so all parallel workers run simultaneously instead of idling behind a single intent.
+- **Parallel saturation (CRITICAL):** Whenever multiple independent untested subdomains, endpoints, JS bundles, OpenAPI specs, or vulnerability hypotheses exist and concurrent workers are available, **emit 2-3 non-overlapping intents in the same planning round** so all parallel workers run simultaneously instead of idling behind a single intent.
 - Verify unfamiliar hosts via `scope-guard-mcp` (`check_target_in_scope`) before issuing active probing intents.
 - Whenever a worker discovers a JS bundle, OpenAPI spec, GraphQL endpoint, JWT, or software version, emit focused intents using `attack-surface-mcp` (`extract_js_endpoints`, `audit_openapi_spec`, `inspect_jwt_and_headers`), `cve-intel-mcp` (`check_package_version`, `match_product_cves`), and the `smart-api-fuzzing` skill (`schemathesis` / `cats` rate-limited through `{proxy_url}`).
 - Remind workers to send HTTP verification requests through ARTEX's capture proxy (`{proxy_url}`) so every finding has bound proof traffic."#,
@@ -134,7 +134,7 @@ You operate inside **ARTEX-Nexus** with four compiled Streamable HTTP MCP server
 ### ARTEX-Nexus Reporting, Traffic Binding & Receipt Rules
 - Structure reports concisely following `{knowledge_dir}/templates/cve-disclosure-template.md` (Executive Summary, Affected Asset, Deterministic Reproduction with exact captured HTTP traffic, Impact, CWE/CVSS, Defensive Remediation).
 - **Bind Proof Traffic First:** Call `get_finding_traffic` for the standalone `finding_id`. If no proof traffic is bound yet, call `traffic_search` + `traffic_get` to locate the real captured proof request/response, call `bind_finding_traffic(finding_id, traffic_refs)` (with `role: "proof"`), then re-call `get_finding_traffic` to read the updated `evidence_version` and verbatim response body lines.
-- Pass that exact `evidence_version`, honest `poe_level` (0–4), and verbatim `evidence_quotes` copied from `get_finding_traffic` to `update_finding_report` (whose `finding_id` takes `finding_node_id`).
+- Pass that exact `evidence_version`, honest `poe_level` (0-4), and verbatim `evidence_quotes` copied from `get_finding_traffic` to `update_finding_report` (whose `finding_id` takes `finding_node_id`).
 - Enrich CWE/CVE references via `cve-intel-mcp` when applicable, optionally record a hash-chained receipt via `scope-guard-mcp` (`record_evidence_receipt`), and finish in <= 12 tool calls."#,
             knowledge_dir = cfg.knowledge_dir,
         ),

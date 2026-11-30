@@ -516,21 +516,22 @@ func strArg(args map[string]any, key string) string {
 	return strings.TrimSpace(v)
 }
 
+var markdownInlineReplacer = strings.NewReplacer(
+	`\`, `\\`,
+	"`", `\'`,
+	"*", `\*`,
+	"_", `\_`,
+	"[", `\[`,
+	"]", `\]`,
+	"<", `&lt;`,
+	">", `&gt;`,
+	"#", `\#`,
+)
+
 func escapeMarkdownInline(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
-	replacer := strings.NewReplacer(
-		`\`, `\\`,
-		"`", `\'`,
-		"*", `\*`,
-		"_", `\_`,
-		"[", `\[`,
-		"]", `\]`,
-		"<", `&lt;`,
-		">", `&gt;`,
-		"#", `\#`,
-	)
-	return replacer.Replace(s)
+	return markdownInlineReplacer.Replace(s)
 }
 
 func (g *GuardState) LoadPolicyFile(policyFile, sid string) (ScopePolicy, error) {
@@ -889,13 +890,13 @@ func buildServer(state *GuardState) *mcpserver.Server {
 				}
 				b, _ := json.MarshalIndent(sarif, "", "  ")
 				return map[string]any{
-					"format":              "sarif",
-					"count":               len(filtered),
-					"total_ledger_count":  len(all),
-					"filtered_by_scope":   filterScope,
-					"full_ledger_chain":   chainStatus,
-					"chain":               chainStatus,
-					"content":             string(b),
+					"format":             "sarif",
+					"count":              len(filtered),
+					"total_ledger_count": len(all),
+					"filtered_by_scope":  filterScope,
+					"full_ledger_chain":  chainStatus,
+					"chain":              chainStatus,
+					"content":            string(b),
 				}, nil
 			}
 

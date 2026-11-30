@@ -1,33 +1,33 @@
 # Contributing to ARTEX-Nexus
 
-Thank you for helping build an open, evidence-driven cybersecurity research platform!
+## Ways to contribute
 
-## Ways to Contribute
-- **Report a CVE / Vulnerability Discovery:** Found a bug using ARTEX-Nexus? Add your publicly disclosed finding to [TROPHIES.md](TROPHIES.md) once patched/disclosed!
-- **Add CWE Playbooks & Skills:** Expand `knowledge/playbooks/` or `skills/*/SKILL.md` with concrete verification methodologies and defensive remediation patterns.
-- **Improve Rust & Go MCP Servers:** Add new data enrichers to `crates/nexus-sync`, query capabilities to `crates/cve-intel-mcp`, or security controls to `go/cmd/`.
+- Report a disclosed CVE or vulnerability found with ARTEX-Nexus in [TROPHIES.md](TROPHIES.md) once patched or publicly disclosed.
+- Add or refine CWE playbooks in `knowledge/playbooks/` or skill playbooks in `skills/*/SKILL.md`.
+- Improve the Rust workspace (`crates/nexus-sync`, `crates/cve-intel-mcp`, `crates/nexus-common`) or the Go MCP services (`go/cmd/`, `go/internal/`).
 
-## Local Development Setup
+## Local development setup
 
 ### Prerequisites
 - Rust `1.88+` (`rustup`)
 - Go `1.26+`
 - Git (clone with `--recurse-submodules` to include `vendor/ARTEX`)
 
-### Build, Lint & Test
+### Build, lint, and test
 ```bash
-# Rust checks & tests
+# Rust formatting, lints, and tests
+cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# Go checks & race-detector tests
+# Go lints and race-detector tests
 cd go
 go vet ./...
 go test -race -v ./...
 ```
 
-### Pull Request Checklist
-1. Zero warnings from `cargo clippy --workspace --all-targets -- -D warnings` and `go vet ./...`.
-2. Unit or wire-level transport tests covering any new MCP tool, parser, or security boundary.
+### Pull request checklist
+1. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `go vet ./...` pass with zero warnings.
+2. Unit or transport tests cover any new MCP tool, parser, or security boundary.
 3. No hardcoded local paths, secrets, API tokens, private IPs, or undisclosed vulnerability details.
-4. Keep `vendor/ARTEX` strictly as an upstream git submodule (contribute core ARTEX changes upstream to [`BaaRai/ARTEX`](https://github.com/BaaRai/ARTEX)).
+4. Keep `vendor/ARTEX` as a clean upstream git submodule. Send core ARTEX changes upstream to [`BaaRai/ARTEX`](https://github.com/BaaRai/ARTEX).

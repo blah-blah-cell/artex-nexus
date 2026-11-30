@@ -8,8 +8,32 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Instant;
 use walkdir::WalkDir;
+
+struct PomRegexes {
+    props_block: Regex,
+    tag: Regex,
+    deps_block: Regex,
+    dep: Regex,
+    group_id: Regex,
+    artifact_id: Regex,
+    version: Regex,
+}
+
+fn pom_regexes() -> &'static PomRegexes {
+    static RE: OnceLock<PomRegexes> = OnceLock::new();
+    RE.get_or_init(|| PomRegexes {
+        props_block: Regex::new(r"(?s)<properties>(.*?)</properties>").unwrap(),
+        tag: Regex::new(r"<([A-Za-z0-9._-]+)>\s*([^<]+?)\s*</([A-Za-z0-9._-]+)>").unwrap(),
+        deps_block: Regex::new(r"(?s)<dependencies>.*?</dependencies>").unwrap(),
+        dep: Regex::new(r"(?s)<dependency>(.*?)</dependency>").unwrap(),
+        group_id: Regex::new(r"<groupId>\s*([^<\s]+)\s*</groupId>").unwrap(),
+        artifact_id: Regex::new(r"<artifactId>\s*([^<\s]+)\s*</artifactId>").unwrap(),
+        version: Regex::new(r"<version>\s*([^<\s]+)\s*</version>").unwrap(),
+    })
+}
 
 #[derive(Debug, Default)]
 pub struct ParsedManifest {
@@ -32,22 +56,18 @@ fn collect_v1_npm_deps(
 }
 
 fn parse_pom_properties(raw: &str) -> HashMap<String, String> {
+    let re = pom_regexes();
     let mut props = HashMap::new();
-    let props_block_re = Regex::new(r"(?s)<properties>(.*?)</properties>").unwrap();
-    let tag_re = Regex::new(r"<([A-Za-z0-9._-]+)>\s*([^<]+?)\s*</([A-Za-z0-9._-]+)>").unwrap();
-    if let Some(cap) = props_block_re.captures(raw) {
-        for m in tag_re.captures_iter(&cap[1]) {
+    if let Some(cap) = re.props_block.captures(raw) {
+        for m in re.tag.captures_iter(&cap[1]) {
             if m[1] == m[3] {
                 props.insert(m[1].to_string(), m[2].trim().to_string());
             }
         }
     }
     // Extract top-level <project><version> if present (ignoring nested dependency versions).
-    let no_deps = Regex::new(r"(?s)<dependencies>.*?</dependencies>")
-        .unwrap()
-        .replace_all(raw, "");
-    let ver_re = Regex::new(r"<version>\s*([^<\s]+)\s*</version>").unwrap();
-    if let Some(cap) = ver_re.captures(&no_deps) {
+    let no_deps = re.deps_block.replace_all(raw, "");
+    if let Some(cap) = re.version.captures(&no_deps) {
         props.insert("project.version".to_string(), cap[1].trim().to_string());
     }
     props
@@ -321,16 +341,13 @@ pub fn parse_manifest_file(path: &Path) -> ParsedManifest {
         }
         "pom.xml" => {
             let props = parse_pom_properties(raw);
-            let dep_re = Regex::new(r"(?s)<dependency>(.*?)</dependency>").unwrap();
-            let gid_re = Regex::new(r"<groupId>\s*([^<\s]+)\s*</groupId>").unwrap();
-            let aid_re = Regex::new(r"<artifactId>\s*([^<\s]+)\s*</artifactId>").unwrap();
-            let ver_re = Regex::new(r"<version>\s*([^<\s]+)\s*</version>").unwrap();
-            for cap in dep_re.captures_iter(raw) {
+            let re = pom_regexes();
+            for cap in re.dep.captures_iter(raw) {
                 let block = &cap[1];
                 if let (Some(g), Some(a), Some(v)) = (
-                    gid_re.captures(block),
-                    aid_re.captures(block),
-                    ver_re.captures(block),
+                    re.group_id.captures(block),
+                    re.artifact_id.captures(block),
+                    re.version.captures(block),
                 ) {
                     if let Some(resolved) = resolve_pom_prop(&v[1], &props) {
                         out.deps.push((
