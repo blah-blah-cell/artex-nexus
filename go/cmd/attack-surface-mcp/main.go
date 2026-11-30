@@ -830,6 +830,13 @@ func extractJSEndpoints(workspaceRoot, targetPath string, maxFiles int) (map[str
 func buildServer(workspaceRoot string) *mcpserver.Server {
 	srv := mcpserver.New("attack-surface-mcp", "0.5.0")
 
+	localReadOnly := mcpserver.ToolAnnotations{
+		ReadOnlyHint:    true,
+		DestructiveHint: false,
+		IdempotentHint:  true,
+		OpenWorldHint:   false,
+	}
+
 	srv.Register(mcpserver.Tool{
 		Name:        "audit_openapi_spec",
 		Description: "Audit an OpenAPI 3.x / Swagger 2.0 spec inside the configured workspace root for undeclared auth on writes (CWE-306), object ID paths (CWE-639), SSRF params (CWE-918), and mass-assignment fields (CWE-915).",
@@ -840,6 +847,7 @@ func buildServer(workspaceRoot string) *mcpserver.Server {
 			},
 			"required": []string{"spec_path"},
 		},
+		Annotations: localReadOnly,
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			p, _ := args["spec_path"].(string)
 			return auditOpenAPISpec(workspaceRoot, strings.TrimSpace(p))
@@ -857,6 +865,7 @@ func buildServer(workspaceRoot string) *mcpserver.Server {
 			},
 			"required": []string{"target_path"},
 		},
+		Annotations: localReadOnly,
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			p, _ := args["target_path"].(string)
 			maxF := 100
@@ -877,6 +886,7 @@ func buildServer(workspaceRoot string) *mcpserver.Server {
 				"headers": map[string]any{"type": "object", "description": "Optional map of HTTP response headers (Set-Cookie may be string or array)"},
 			},
 		},
+		Annotations: localReadOnly,
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			jwtStr, _ := args["jwt"].(string)
 			hdrs, _ := args["headers"].(map[string]any)
@@ -895,6 +905,7 @@ func buildServer(workspaceRoot string) *mcpserver.Server {
 			},
 			"required": []string{"target_path"},
 		},
+		Annotations: localReadOnly,
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			p, _ := args["target_path"].(string)
 			maxF := 500

@@ -37,10 +37,20 @@ func EnvOr(k, fallback string) string {
 	return fallback
 }
 
+// ToolAnnotations holds MCP specification behavior hints for a tool.
+// All four fields are always serialized as explicit booleans (never omitted).
+type ToolAnnotations struct {
+	ReadOnlyHint    bool `json:"readOnlyHint"`
+	DestructiveHint bool `json:"destructiveHint"`
+	IdempotentHint  bool `json:"idempotentHint"`
+	OpenWorldHint   bool `json:"openWorldHint"`
+}
+
 type Tool struct {
 	Name        string                                                      `json:"name"`
 	Description string                                                      `json:"description"`
 	InputSchema map[string]any                                              `json:"inputSchema"`
+	Annotations ToolAnnotations                                             `json:"annotations"`
 	Handler     func(ctx context.Context, args map[string]any) (any, error) `json:"-"`
 }
 

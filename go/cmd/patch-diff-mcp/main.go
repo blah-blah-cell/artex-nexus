@@ -310,6 +310,12 @@ func buildServer(client *http.Client) *mcpserver.Server {
 			},
 			"required": []string{"commit_or_pr_url"},
 		},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			rawURL, _ := args["commit_or_pr_url"].(string)
 			target, accept, isGitHub, err := resolveSafePatchEndpoint(rawURL)
@@ -363,6 +369,12 @@ func buildServer(client *http.Client) *mcpserver.Server {
 				"patch_text": map[string]any{"type": "string"},
 			},
 			"required": []string{"patch_text"},
+		},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   false,
 		},
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			text, _ := args["patch_text"].(string)

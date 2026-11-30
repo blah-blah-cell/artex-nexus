@@ -594,6 +594,12 @@ func buildServer(state *GuardState) *mcpserver.Server {
 			},
 			"required": []string{"policy_file"},
 		},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   false,
+		},
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			pol, err := state.LoadPolicyFile(strArg(args, "policy_file"), scopeIDFromArgs(args))
 			if err != nil {
@@ -613,6 +619,12 @@ func buildServer(state *GuardState) *mcpserver.Server {
 				"scope_id": map[string]any{"type": "string", "default": "default"},
 			},
 			"required": []string{"target"},
+		},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   false,
 		},
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			target := strArg(args, "target")
@@ -644,6 +656,12 @@ func buildServer(state *GuardState) *mcpserver.Server {
 			"type":       "object",
 			"properties": map[string]any{"scope_id": map[string]any{"type": "string", "default": "default"}},
 		},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   false,
+		},
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			sid := scopeIDFromArgs(args)
 			state.mu.RLock()
@@ -672,6 +690,12 @@ func buildServer(state *GuardState) *mcpserver.Server {
 				"allow_out_of_scope":      map[string]any{"type": "boolean", "default": false},
 			},
 			"required": []string{"finding_id", "title", "target", "cwe", "severity", "verification_command", "observed_output_summary"},
+		},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: false,
+			IdempotentHint:  false,
+			OpenWorldHint:   false,
 		},
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			findingID := strArg(args, "finding_id")
@@ -770,6 +794,12 @@ func buildServer(state *GuardState) *mcpserver.Server {
 		Name:        "verify_ledger_chain",
 		Description: "Verify the hash chain in receipts.jsonl from GENESIS to the latest entry.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   false,
+		},
 		Handler: func(_ context.Context, _ map[string]any) (any, error) {
 			return state.VerifyLedger(), nil
 		},
@@ -784,6 +814,12 @@ func buildServer(state *GuardState) *mcpserver.Server {
 				"report_format": map[string]any{"type": "string", "default": "markdown"},
 				"scope_id":      map[string]any{"type": "string"},
 			},
+		},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   false,
 		},
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			fmtType := strings.ToLower(strArg(args, "report_format"))

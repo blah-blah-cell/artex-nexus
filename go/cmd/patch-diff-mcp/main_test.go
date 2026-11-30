@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"net"
 	"testing"
 )
@@ -90,5 +92,67 @@ func TestExtractDiffHunksSpacesAndPrefixOperators(t *testing.T) {
 	sigs := res["security_signals"].([]securitySignal)
 	if len(sigs) != 2 {
 		t.Fatalf("expected exactly 2 security signals (filepath.Clean + verifyAuthToken), not noisy 'author': got %+v", sigs)
+	}
+}
+
+func TestToolsListAnnotations(t *testing.T) {
+	srv := buildServer(newSSRFHardenedClient())
+	raw, _ := srv.HandleRPC(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+
+	var resp struct {
+		Result struct {
+			Tools []map[string]any `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatalf("unmarshal tools/list: %v", err)
+	}
+
+	want := map[string]map[string]bool{
+		"fetch_cve_patch_diff": {
+			"readOnlyHint":    true,
+			"destructiveHint": false,
+			"idempotentHint":  true,
+			"openWorldHint":   true,
+		},
+		"extract_diff_hunks": {
+			"readOnlyHint":    true,
+			"destructiveHint": false,
+			"idempotentHint":  true,
+			"openWorldHint":   false,
+		},
+	}
+
+	if len(resp.Result.Tools) != len(want) {
+		t.Fatalf("expected %d tools, got %d", len(want), len(resp.Result.Tools))
+	}
+	seen := make(map[string]bool, len(want))
+	for _, tool := range resp.Result.Tools {
+		name, _ := tool["name"].(string)
+		expected, ok := want[name]
+		if !ok {
+			t.Fatalf("unexpected tool %q", name)
+		}
+		seen[name] = true
+		ann, ok := tool["annotations"].(map[string]any)
+		if !ok {
+			t.Fatalf("tool %q missing annotations object", name)
+		}
+		if len(ann) != 4 {
+			t.Fatalf("tool %q expected 4 annotation keys, got %d", name, len(ann))
+		}
+		for k, wantVal := range expected {
+			v, exists := ann[k]
+			if !exists {
+				t.Fatalf("tool %q missing annotation %q", name, k)
+			}
+			gotBool, isBool := v.(bool)
+			if !isBool || gotBool != wantVal {
+				t.Fatalf("tool %q annotation %q = %v (%T), want %v", name, k, v, v, wantVal)
+			}
+		}
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("missing tools: seen %d of %d", len(seen), len(want))
 	}
 }

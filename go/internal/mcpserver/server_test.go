@@ -123,3 +123,91 @@ func TestStreamableHTTPAndStdioWireProtocol(t *testing.T) {
 		t.Fatalf("unexpected stdio tools/list output: %s", out.String())
 	}
 }
+
+func TestToolsListExplicitBooleanAnnotations(t *testing.T) {
+	srv := New("annot-mcp", "0.5.0")
+	srv.Register(Tool{
+		Name:        "all_false",
+		Description: "All hints explicitly false",
+		InputSchema: map[string]any{"type": "object"},
+		Annotations: ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: false,
+			IdempotentHint:  false,
+			OpenWorldHint:   false,
+		},
+		Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
+	})
+	srv.Register(Tool{
+		Name:        "read_open",
+		Description: "Read-only open-world tool",
+		InputSchema: map[string]any{"type": "object"},
+		Annotations: ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   true,
+		},
+		Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
+	})
+
+	raw, isNotif := srv.HandleRPC(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	if isNotif {
+		t.Fatal("tools/list must not be treated as notification")
+	}
+
+	var resp struct {
+		Result struct {
+			Tools []map[string]any `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatalf("unmarshal tools/list response: %v (%s)", err, raw)
+	}
+
+	want := map[string]map[string]bool{
+		"all_false": {
+			"readOnlyHint":    false,
+			"destructiveHint": false,
+			"idempotentHint":  false,
+			"openWorldHint":   false,
+		},
+		"read_open": {
+			"readOnlyHint":    true,
+			"destructiveHint": false,
+			"idempotentHint":  true,
+			"openWorldHint":   true,
+		},
+	}
+
+	if len(resp.Result.Tools) != len(want) {
+		t.Fatalf("expected %d tools, got %d: %s", len(want), len(resp.Result.Tools), raw)
+	}
+	for _, tool := range resp.Result.Tools {
+		name, _ := tool["name"].(string)
+		expected, ok := want[name]
+		if !ok {
+			t.Fatalf("unexpected tool %q in tools/list", name)
+		}
+		ann, ok := tool["annotations"].(map[string]any)
+		if !ok {
+			t.Fatalf("tool %q missing annotations object: %v", name, tool)
+		}
+		if len(ann) != 4 {
+			t.Fatalf("tool %q expected 4 annotation keys, got %d: %v", name, len(ann), ann)
+		}
+		for k, wantVal := range expected {
+			v, exists := ann[k]
+			if !exists {
+				t.Fatalf("tool %q missing annotation key %q (must never be omitted)", name, k)
+			}
+			gotBool, isBool := v.(bool)
+			if !isBool {
+				t.Fatalf("tool %q annotation %q is not bool: %T (%v)", name, k, v, v)
+			}
+			if gotBool != wantVal {
+				t.Fatalf("tool %q annotation %q = %v, want %v", name, k, gotBool, wantVal)
+			}
+		}
+	}
+}

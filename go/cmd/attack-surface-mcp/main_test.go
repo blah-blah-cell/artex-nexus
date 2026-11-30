@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,5 +171,65 @@ func TestExtractJSEndpoints(t *testing.T) {
 	sum := res["summary"].(map[string]int)
 	if sum["api_paths"] < 1 || sum["absolute_urls"] < 1 || sum["graphql_ops"] < 1 || sum["custom_headers"] < 2 || sum["package_versions"] < 1 {
 		t.Fatalf("expected all SPA extraction categories populated, got %+v", sum)
+	}
+}
+
+func TestToolsListAnnotations(t *testing.T) {
+	srv := buildServer(t.TempDir())
+	raw, _ := srv.HandleRPC(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+
+	var resp struct {
+		Result struct {
+			Tools []map[string]any `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatalf("unmarshal tools/list: %v", err)
+	}
+
+	localReadOnly := map[string]bool{
+		"readOnlyHint":    true,
+		"destructiveHint": false,
+		"idempotentHint":  true,
+		"openWorldHint":   false,
+	}
+	want := map[string]map[string]bool{
+		"audit_openapi_spec":      localReadOnly,
+		"scan_source_sinks":       localReadOnly,
+		"inspect_jwt_and_headers": localReadOnly,
+		"extract_js_endpoints":    localReadOnly,
+	}
+
+	if len(resp.Result.Tools) != len(want) {
+		t.Fatalf("expected %d tools, got %d", len(want), len(resp.Result.Tools))
+	}
+	seen := make(map[string]bool, len(want))
+	for _, tool := range resp.Result.Tools {
+		name, _ := tool["name"].(string)
+		expected, ok := want[name]
+		if !ok {
+			t.Fatalf("unexpected tool %q", name)
+		}
+		seen[name] = true
+		ann, ok := tool["annotations"].(map[string]any)
+		if !ok {
+			t.Fatalf("tool %q missing annotations object", name)
+		}
+		if len(ann) != 4 {
+			t.Fatalf("tool %q expected 4 annotation keys, got %d", name, len(ann))
+		}
+		for k, wantVal := range expected {
+			v, exists := ann[k]
+			if !exists {
+				t.Fatalf("tool %q missing annotation %q", name, k)
+			}
+			gotBool, isBool := v.(bool)
+			if !isBool || gotBool != wantVal {
+				t.Fatalf("tool %q annotation %q = %v (%T), want %v", name, k, v, v, wantVal)
+			}
+		}
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("missing tools: seen %d of %d", len(seen), len(want))
 	}
 }
