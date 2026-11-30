@@ -6,6 +6,7 @@
 [![Go](https://img.shields.io/badge/Go-MCP_services-00ADD8?logo=go)](go/)
 [![Trophy Case](https://img.shields.io/badge/CVE_Trophies-Submit_Yours-blueviolet)](TROPHIES.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![M8ven Score](https://m8ven.ai/badge/mcp/blah-blah-cell-artex-nexus-77mfaz?v=4e628846d3d416865dcff9957ca8d424)](https://m8ven.ai/mcp/blah-blah-cell-artex-nexus-77mfaz?s=readme)
 
 Local CVE/OSV/writeup database, four compiled MCP servers (Rust + Go), offline lockfile scanner, and [`BaaRai/ARTEX`](https://github.com/BaaRai/ARTEX) integration for authorized security testing and vulnerability research.
 
