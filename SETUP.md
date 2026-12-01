@@ -115,30 +115,80 @@ export ARTEX_UI_PASSWORD="<your-artex-ui-password>"
    ```
    Pass `--password-file /path/to/pass` or `--password-stdin` instead of `--password` so credentials do not appear in process listings. If targeting a remote non-loopback ARTEX host, use `https://` (or pass `--allow-insecure-http` for an isolated lab).
 
-## 5. Optional smart API fuzzers (`skills/smart-api-fuzzing`)
+## 5. Google Antigravity (v1), Syzbot, Sashiko.dev & Local Sashiko
+
+### One-command Antigravity v1 integration
+Build all 5 MCPs (`cve-intel-mcp`, `patch-diff-mcp`, `scope-guard-mcp`, `attack-surface-mcp`, `kernel-intel-mcp`), build integrated local Sashiko (`vendor/sashiko` -> `target/release/sashiko`), and merge the MCP config into Antigravity automatically:
+```bash
+./scripts/install.sh --with-sashiko --apply-antigravity
+# Or run the Antigravity wiring step independently:
+./target/release/nexus-sync init-antigravity --write --global-skills --provider agy-cli
+```
+This configures:
+- `~/.gemini/antigravity/mcp_config.json` & `~/.gemini/config/mcp_config.json` with all 5 ARTEX-Nexus MCP servers.
+- `.agents/rules/`, `.agents/skills/` (12 ARTEX-Nexus skills + 4 adapted Antigravity default skills: `env-setup`, `github-security-ops`, `subagent-orchestration`, `interactive-security-briefing`), `.agents/workflows/`, and root `GEMINI.md`.
+- `config/sashiko.toml` with `provider = "agy-cli"` (uses Antigravity CLI OAuth with zero extra API keys).
+
+### Switch Local Sashiko LLM Provider
+Never put raw API keys in `config/sashiko.toml`; export them in `.env` or use CLI OAuth:
+```bash
+./target/release/nexus-sync sashiko configure --provider agy-cli --model gemini-4-argon
+./target/release/nexus-sync sashiko configure --provider gemini --model gemini-4-argon
+./target/release/nexus-sync sashiko configure --provider claude --model claude-sonnet-4-6
+./target/release/nexus-sync sashiko configure --provider openai --model gpt-5.4 --openai-api responses
+./target/release/nexus-sync sashiko configure --provider openai-compatible --base-url https://api.orcarouter.ai/v1 --model openai/gpt-4o-mini
+./target/release/nexus-sync sashiko configure --provider ollama --model deepseek-v3
+```
+Agents can also call `kernel-intel-mcp:sashiko_configure_llm` or use the Web Console (`:8088`) / `/nexus` Kernel Intel tab.
+
+### Authorized Account Sign-In (Syzbot & Sashiko.dev)
+Credentials are stored in `data/auth/credentials.json` (mode `0600`), shared across `kernel-intel-mcp`, `nexus-sync auth`, and the Web Console, and strictly scoped to their host:
+```bash
+# Syzbot (syzkaller.appspot.com) — Google OAuth2 via gcloud (recommended), bearer token, or AppEngine SACSID cookie:
+./target/release/nexus-sync auth syzbot-gcloud
+./target/release/nexus-sync auth syzbot-token --token "$SYZBOT_BEARER_TOKEN"
+./target/release/nexus-sync auth syzbot-cookie --cookie "$SYZBOT_COOKIE"
+
+# Sashiko.dev (eligible MAINTAINERS / ACL principals) — official magic sign-in link flow:
+./target/release/nexus-sync auth sashiko-request-link --email you@domain.org
+./target/release/nexus-sync auth sashiko-verify --token "https://sashiko.dev/auth/verify?token=..."
+./target/release/nexus-sync auth sashiko-mint-token --max-bug-access read   # optional scoped API token
+# Or store an existing SASHIKO_API_TOKEN directly:
+./target/release/nexus-sync auth sashiko-token --token "$SASHIKO_API_TOKEN"
+
+# Check status without exposing secrets:
+./target/release/nexus-sync auth status
+```
+
+## 6. Optional smart API fuzzers (`skills/smart-api-fuzzing`)
 
 If you use the `smart-api-fuzzing` skill, install the two upstream open-source fuzzers:
 - Schemathesis (Python): `python3 -m venv .venv-fuzz && .venv-fuzz/bin/pip install schemathesis`
 - Endava CATS: download the native binary from [github.com/Endava/cats/releases](https://github.com/Endava/cats/releases) and place `cats` on `PATH`.
 
-## 6. Environment variables
+## 7. Environment variables
 
 | Variable | Used By | Purpose |
 |---|---|---|
 | `CVE_DB_PATH` | `cve-intel-mcp`, `nexus-sync` | Path to SQLite DB (default `data/cve_kb_med_plus.sqlite`) |
 | `CVE_DB_SHA256` | `nexus-sync fetch` | Optional out-of-band SHA-256 pin for DB authenticity |
-| `MCP_AUTH_TOKEN` | All 4 HTTP MCPs, `bootstrap`, Compose | Bearer token required on HTTP `/mcp` when set |
-| `MCP_HOST` / `MCP_TRANSPORT` | All 4 MCP servers | Bind host (`127.0.0.1`) and transport (`stdio` or `http`) |
+| `MCP_AUTH_TOKEN` | All 5 HTTP MCPs, `bootstrap`, Compose | Bearer token required on HTTP `/mcp` when set |
+| `MCP_HOST` / `MCP_TRANSPORT` | All 5 MCP servers | Bind host (`127.0.0.1`) and transport (`stdio` or `http`) |
 | `GITHUB_TOKEN` | `patch-diff-mcp` | Optional GitHub token (sent only to `api.github.com`) |
-| `SCOPE_CONFIG_DIR` | `scope-guard-mcp` | Confined directory for YAML/JSON scope policies |
+| `SCOPE_CONFIG_DIR` | `scope-guard-mcp`, `kernel-intel-mcp` | Confined directory for scope policies and `sashiko.toml` |
 | `SCOPE_STATE_DIR` | `scope-guard-mcp`, `nexus-sync serve` | Directory for `scopes.json` and `receipts.jsonl` |
 | `SCOPE_DEFAULT_POLICY` | `scope-guard-mcp` | Optional policy filename inside `SCOPE_CONFIG_DIR` preloaded into `default` |
 | `SCOPE_LEDGER_HMAC_KEY` | `scope-guard-mcp` | Optional HMAC-SHA256 key for ledger tamper/rewrite protection |
-| `ATTACK_SURFACE_ROOT` | `attack-surface-mcp` | Confined root directory for all file-reading tools |
+| `ATTACK_SURFACE_ROOT` | `attack-surface-mcp`, `kernel-intel-mcp` | Confined root directory for source reads and local Sashiko reviews/scans |
+| `NEXUS_AUTH_DIR` | `kernel-intel-mcp`, `nexus-sync` | Directory for `0600` `credentials.json` auth vault (default `data/auth`) |
+| `SYZBOT_BEARER_TOKEN` / `SYZBOT_COOKIE` | `kernel-intel-mcp`, `nexus-sync` | Optional env override for authorized `syzkaller.appspot.com` access |
+| `SASHIKO_API_TOKEN` | `kernel-intel-mcp`, `nexus-sync` | Optional env override for authorized `sashiko.dev` API access |
+| `SASHIKO_LLM_PROVIDER` / `SASHIKO_LLM_MODEL` | `build-sashiko.sh`, `init-antigravity` | Default LLM provider (`agy-cli`) and model for `config/sashiko.toml` |
+| `SASHIKO_LOCAL_URL` / `SASHIKO_BIN` | `kernel-intel-mcp`, `nexus-sync` | Loopback URL (`http://127.0.0.1:8080`) and optional binary path for local Sashiko |
 | `NEXUS_CORS_ORIGINS` | `nexus-sync serve` | Comma-separated origin allowlist for `:8088` API |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `docker-compose.yml` | Passed to ARTEX via discrete `ARTEX_PG_*` vars (special chars safe) |
 
-## 7. Verification checklist and common pitfalls
+## 8. Verification checklist and common pitfalls
 
 Run these checks after installation:
 
@@ -146,16 +196,23 @@ Run these checks after installation:
 # 1. Verify DB integrity and live counts
 ./target/release/nexus-sync doctor --db data/cve_kb_med_plus.sqlite
 
-# 2. Run Rust + Go test suites
-make test
+# 2. Verify kernel intel auth + integrated local Sashiko status
+./target/release/nexus-sync auth status
+./target/release/nexus-sync sashiko status
 
-# 3. Check HTTP MCP health (when running HTTP mode)
-for p in 8901 8902 8903 8904; do curl -fsS "http://127.0.0.1:$p/health" && echo " :$p ok"; done
+# 3. Run Rust + Go test suites and linters
+make test && make lint
+
+# 4. Check HTTP MCP health (when running HTTP mode)
+for p in 8901 8902 8903 8904 8905; do curl -fsS "http://127.0.0.1:$p/health" && echo " :$p ok"; done
 ```
 
 Common pitfalls:
 - `CVE database not found`: run `nexus-sync fetch` (or `nexus-sync seed-kev` for a small KEV-only DB).
-- `path not found or outside configured root directory` in `attack-surface-mcp`: place target files under `ATTACK_SURFACE_ROOT` or restart with `--workspace-dir <dir>`.
+- `local sashiko binary not found`: run `./scripts/build-sashiko.sh` (`make build-sashiko`) to build `vendor/sashiko` cleanly into `target/release/sashiko`.
+- `sashiko denied access (HTTP 401/403)` on `/api/bugs`: pre-existing/embargoed bug access requires an authorized account; sign in via `nexus-sync auth sashiko-request-link` + `sashiko-verify` or `SASHIKO_API_TOKEN`.
+- `syzbot requires authorized sign-in`: run `gcloud auth login` then `nexus-sync auth syzbot-gcloud` (or supply an AppEngine `SACSID` cookie).
+- `path not found or outside configured root directory` in `attack-surface-mcp` or `kernel-intel-mcp`: place target files/git repos under `ATTACK_SURFACE_ROOT` (`workspace/`) or restart with `--workspace-dir <dir>`.
 - `corrupt scopes.json` in `scope-guard-mcp`: `scope-guard-mcp` refuses to wipe a corrupt `scopes.json`; inspect or back up and remove the broken file in `SCOPE_STATE_DIR`.
 - Docker Compose fails with `Set MCP_AUTH_TOKEN in .env`: run `./scripts/install.sh` (or `.\scripts\install.ps1`) or set `MCP_AUTH_TOKEN` and `POSTGRES_PASSWORD` in `.env`.
 - Console `/api/*` returns `403`: the browser origin or `Host` header is not in `NEXUS_CORS_ORIGINS` / `--cors-origin`. Add your UI origin (for example `http://127.0.0.1:8787`).

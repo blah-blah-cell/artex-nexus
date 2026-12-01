@@ -5,6 +5,7 @@ members = [
     "crates/nexus-sync",
     "crates/cve-intel-mcp",
 ]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.5.0"

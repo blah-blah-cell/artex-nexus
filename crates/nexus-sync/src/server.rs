@@ -1,3 +1,9 @@
+use crate::kernel_intel::{
+    SashikoLlmConfigOpts, kernel_overall_status, sashiko_live_fetch, sashiko_mint_api_token,
+    sashiko_request_link, sashiko_sign_in_token, sashiko_sign_out, sashiko_verify_link,
+    syzbot_live_get_bug, syzbot_live_list_bugs, syzbot_sign_in_bearer, syzbot_sign_in_cookie,
+    syzbot_sign_in_gcloud, syzbot_sign_out, write_sashiko_config,
+};
 use anyhow::Result;
 use http::{HeaderValue, Method, header};
 use nexus_common::http_srv::{HttpRequest, HttpResponse, ServerConfig, serve_http_blocking};
@@ -22,6 +28,26 @@ use walkdir::WalkDir;
 
 const DASHBOARD_HTML: &str = include_str!("dashboard.html");
 const CONSOLE_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'";
+
+pub struct KernelServeDirs {
+    pub repo_root: PathBuf,
+    pub config_dir: PathBuf,
+    pub auth_dir: PathBuf,
+    pub sashiko_state_dir: PathBuf,
+    pub sashiko_local_url: String,
+}
+
+impl Default for KernelServeDirs {
+    fn default() -> Self {
+        Self {
+            repo_root: PathBuf::from("."),
+            config_dir: PathBuf::from("config"),
+            auth_dir: PathBuf::from("data/auth"),
+            sashiko_state_dir: PathBuf::from("data/sashiko"),
+            sashiko_local_url: "http://127.0.0.1:8080".to_string(),
+        }
+    }
+}
 
 /// Field order matches Go's `scope-guard-mcp` LedgerEntry so JSON serialization
 /// produces identical bytes for SHA-256 verification.
@@ -440,12 +466,137 @@ fn json_response(status: u16, body: Value, cors_origin: Option<&str>) -> HttpRes
     resp
 }
 
+fn handle_kernel_post(path: &str, body: &[u8], kernel: &KernelServeDirs) -> Result<Value> {
+    let payload: Value = if body.is_empty() {
+        json!({})
+    } else {
+        serde_json::from_slice(body)?
+    };
+    let str_field = |k: &str| {
+        payload
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+
+    match path {
+        "/api/kernel/auth/syzbot" => match str_field("action").to_ascii_lowercase().as_str() {
+            "gcloud" | "sign_in_gcloud" => syzbot_sign_in_gcloud(&kernel.auth_dir),
+            "bearer" | "sign_in_bearer" => {
+                let email = payload
+                    .get("account_email")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                syzbot_sign_in_bearer(&kernel.auth_dir, &str_field("bearer_token"), email)
+            }
+            "cookie" | "sign_in_cookie" => {
+                let email = payload
+                    .get("account_email")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                syzbot_sign_in_cookie(&kernel.auth_dir, &str_field("cookie"), email)
+            }
+            "sign_out" => syzbot_sign_out(&kernel.auth_dir),
+            other => anyhow::bail!("unsupported syzbot auth action '{other}'"),
+        },
+        "/api/kernel/auth/sashiko" => {
+            let target = {
+                let t = str_field("target");
+                if t.is_empty() {
+                    "sashiko.dev".to_string()
+                } else {
+                    t
+                }
+            };
+            match str_field("action").to_ascii_lowercase().as_str() {
+                "request_link" => {
+                    sashiko_request_link(&target, &kernel.sashiko_local_url, &str_field("email"))
+                }
+                "verify_link" => sashiko_verify_link(
+                    &kernel.auth_dir,
+                    &kernel.sashiko_state_dir,
+                    &target,
+                    &kernel.sashiko_local_url,
+                    &str_field("token"),
+                ),
+                "mint_api_token" => {
+                    let mba = payload.get("max_bug_access").and_then(Value::as_str);
+                    sashiko_mint_api_token(
+                        &kernel.auth_dir,
+                        &kernel.sashiko_state_dir,
+                        &target,
+                        &kernel.sashiko_local_url,
+                        mba,
+                    )
+                }
+                "sign_in_token" => sashiko_sign_in_token(
+                    &kernel.auth_dir,
+                    &kernel.sashiko_state_dir,
+                    &target,
+                    &kernel.sashiko_local_url,
+                    &str_field("token"),
+                ),
+                "sign_out" => sashiko_sign_out(
+                    &kernel.auth_dir,
+                    &kernel.sashiko_state_dir,
+                    &target,
+                    &kernel.sashiko_local_url,
+                ),
+                other => anyhow::bail!("unsupported sashiko auth action '{other}'"),
+            }
+        }
+        "/api/kernel/sashiko/config" => {
+            let opts = SashikoLlmConfigOpts {
+                provider: str_field("provider"),
+                model: payload
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                base_url: payload
+                    .get("base_url")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                effort: payload
+                    .get("effort")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                openai_api: payload
+                    .get("openai_api")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                concurrency: payload
+                    .get("concurrency")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize),
+                enable_daemon: payload
+                    .get("enable_daemon")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                daemon_port: payload
+                    .get("daemon_port")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(8080) as u16,
+                git_repo_path: payload
+                    .get("git_repo_path")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            };
+            write_sashiko_config(&kernel.config_dir, &opts)
+        }
+        _ => anyhow::bail!("unsupported kernel POST endpoint"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn handle_dashboard_request(
     req: HttpRequest,
     db_path: &Path,
     receipts_dir: &Path,
     receipts_cache: &Mutex<ReceiptsCache>,
     knowledge_dir: &Path,
+    kernel_dirs: &KernelServeDirs,
     allowed_origins: &[String],
     allowed_hosts: &HashSet<String>,
 ) -> HttpResponse {
@@ -471,7 +622,8 @@ fn handle_dashboard_request(
     if req.method == Method::OPTIONS {
         let mut resp = with_security_headers(
             HttpResponse::empty(204)
-                .with_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS"),
+                .with_header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
+                .with_header("Access-Control-Allow-Headers", "Content-Type"),
         );
         if let Some(origin) = cors {
             resp = resp
@@ -480,12 +632,27 @@ fn handle_dashboard_request(
         }
         return resp;
     }
+
+    let full_url = req.uri.clone();
+    let (path, qparams) = parse_query_params(&full_url);
+
+    if req.method == Method::POST {
+        if matches!(
+            path,
+            "/api/kernel/auth/syzbot" | "/api/kernel/auth/sashiko" | "/api/kernel/sashiko/config"
+        ) {
+            return match handle_kernel_post(path, &req.body, kernel_dirs) {
+                Ok(v) => json_response(200, v, cors),
+                Err(e) => json_response(400, json!({"error": e.to_string()}), cors),
+            };
+        }
+        return with_security_headers(HttpResponse::text(405, "Method Not Allowed"));
+    }
+
     if req.method != Method::GET && req.method != Method::HEAD {
         return with_security_headers(HttpResponse::text(405, "Method Not Allowed"));
     }
 
-    let full_url = req.uri.clone();
-    let (path, qparams) = parse_query_params(&full_url);
     match path {
         "/" | "/index.html" => with_security_headers(HttpResponse::html(200, DASHBOARD_HTML)),
         "/api/stats" => match with_cached_db(db_path, |db| {
@@ -511,6 +678,121 @@ fn handle_dashboard_request(
             Ok(v) => json_response(200, v, cors),
             Err(e) => json_response(500, json!({"error": e.to_string()}), cors),
         },
+        "/api/kernel/status" => json_response(
+            200,
+            kernel_overall_status(
+                &kernel_dirs.repo_root,
+                &kernel_dirs.config_dir,
+                &kernel_dirs.auth_dir,
+                &kernel_dirs.sashiko_state_dir,
+            ),
+            cors,
+        ),
+        "/api/kernel/syzbot/bugs" => {
+            let ns = qparams.get("ns").map(String::as_str).unwrap_or("upstream");
+            let view = qparams.get("view").map(String::as_str).unwrap_or("open");
+            let sub = qparams.get("subsystem").map(String::as_str).unwrap_or("");
+            let q = qparams.get("q").map(String::as_str).unwrap_or("");
+            let limit = qparams
+                .get("limit")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(25);
+            match syzbot_live_list_bugs(&kernel_dirs.auth_dir, ns, view, sub, q, limit) {
+                Ok(v) => json_response(200, v, cors),
+                Err(e) => json_response(502, json!({"error": e.to_string()}), cors),
+            }
+        }
+        "/api/kernel/syzbot/bug" => {
+            let bug_ref = qparams
+                .get("extid")
+                .or_else(|| qparams.get("id"))
+                .map(String::as_str)
+                .unwrap_or("");
+            match syzbot_live_get_bug(&kernel_dirs.auth_dir, bug_ref) {
+                Ok(v) => json_response(200, v, cors),
+                Err(e) => json_response(502, json!({"error": e.to_string()}), cors),
+            }
+        }
+        "/api/kernel/sashiko/patchsets" => {
+            let target = qparams
+                .get("target")
+                .map(String::as_str)
+                .unwrap_or("sashiko.dev");
+            let qp = vec![
+                (
+                    "page",
+                    qparams
+                        .get("page")
+                        .cloned()
+                        .unwrap_or_else(|| "1".to_string()),
+                ),
+                (
+                    "per_page",
+                    qparams
+                        .get("per_page")
+                        .cloned()
+                        .unwrap_or_else(|| "20".to_string()),
+                ),
+                ("q", qparams.get("q").cloned().unwrap_or_default()),
+                (
+                    "mailing_list",
+                    qparams.get("mailing_list").cloned().unwrap_or_default(),
+                ),
+            ];
+            match sashiko_live_fetch(
+                &kernel_dirs.auth_dir,
+                &kernel_dirs.sashiko_state_dir,
+                target,
+                &kernel_dirs.sashiko_local_url,
+                "/api/patchsets",
+                qp,
+            ) {
+                Ok(v) => json_response(200, v, cors),
+                Err(e) => json_response(502, json!({"error": e.to_string()}), cors),
+            }
+        }
+        "/api/kernel/sashiko/bugs" => {
+            let target = qparams
+                .get("target")
+                .map(String::as_str)
+                .unwrap_or("sashiko.dev");
+            let qp = vec![
+                (
+                    "page",
+                    qparams
+                        .get("page")
+                        .cloned()
+                        .unwrap_or_else(|| "1".to_string()),
+                ),
+                (
+                    "per_page",
+                    qparams
+                        .get("per_page")
+                        .cloned()
+                        .unwrap_or_else(|| "20".to_string()),
+                ),
+                ("q", qparams.get("q").cloned().unwrap_or_default()),
+                (
+                    "subsystem",
+                    qparams.get("subsystem").cloned().unwrap_or_default(),
+                ),
+                (
+                    "min_severity",
+                    qparams.get("min_severity").cloned().unwrap_or_default(),
+                ),
+            ];
+            match sashiko_live_fetch(
+                &kernel_dirs.auth_dir,
+                &kernel_dirs.sashiko_state_dir,
+                target,
+                &kernel_dirs.sashiko_local_url,
+                "/api/bugs",
+                qp,
+            ) {
+                Ok(v) => json_response(200, v, cors),
+                Err(e) => json_response(502, json!({"error": e.to_string()}), cors),
+            }
+        }
         p if p.starts_with("/api/cve/") => {
             let cid = percent_decode(p.trim_start_matches("/api/cve/"));
             match with_cached_db(db_path, |db| {
@@ -540,12 +822,43 @@ pub fn spawn_dashboard(
     knowledge_dir: PathBuf,
     allowed_origins: Vec<String>,
 ) -> Result<RunningServer> {
+    let base = receipts_dir
+        .parent()
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
+    let kernel_dirs = KernelServeDirs {
+        repo_root: base.clone(),
+        config_dir: base.join("config"),
+        auth_dir: base.join("auth"),
+        sashiko_state_dir: base.join("sashiko"),
+        sashiko_local_url: "http://127.0.0.1:8080".to_string(),
+    };
+    spawn_dashboard_with_kernel(
+        bind_addr,
+        db_path,
+        receipts_dir,
+        knowledge_dir,
+        kernel_dirs,
+        allowed_origins,
+    )
+}
+
+#[cfg(test)]
+pub fn spawn_dashboard_with_kernel(
+    bind_addr: &str,
+    db_path: PathBuf,
+    receipts_dir: PathBuf,
+    knowledge_dir: PathBuf,
+    kernel_dirs: KernelServeDirs,
+    allowed_origins: Vec<String>,
+) -> Result<RunningServer> {
     let origins = Arc::new(filter_valid_origins(allowed_origins));
     let hosts = Arc::new(build_allowed_hosts(&origins));
     let db_path = Arc::new(db_path);
     let receipts_dir = Arc::new(receipts_dir);
     let receipts_cache = Arc::new(Mutex::new(ReceiptsCache::default()));
     let knowledge_dir = Arc::new(knowledge_dir);
+    let kernel_dirs = Arc::new(kernel_dirs);
 
     spawn_http_server(bind_addr, ServerConfig::default(), move |req| {
         handle_dashboard_request(
@@ -554,6 +867,7 @@ pub fn spawn_dashboard(
             &receipts_dir,
             &receipts_cache,
             &knowledge_dir,
+            &kernel_dirs,
             &origins,
             &hosts,
         )
@@ -566,6 +880,7 @@ pub fn cmd_serve(
     db_path: PathBuf,
     receipts_dir: PathBuf,
     knowledge_dir: PathBuf,
+    kernel_dirs: KernelServeDirs,
     cors_origins: Vec<String>,
 ) -> Result<()> {
     let _ = open_readonly(&db_path)?;
@@ -588,6 +903,7 @@ pub fn cmd_serve(
     let receipts_dir = Arc::new(receipts_dir);
     let receipts_cache = Arc::new(Mutex::new(ReceiptsCache::default()));
     let knowledge_dir = Arc::new(knowledge_dir);
+    let kernel_dirs = Arc::new(kernel_dirs);
 
     eprintln!("[+] ARTEX-Nexus Web Console listening on http://{addr}");
     serve_http_blocking(&addr, ServerConfig::default(), move |req| {
@@ -597,6 +913,7 @@ pub fn cmd_serve(
             &receipts_dir,
             &receipts_cache,
             &knowledge_dir,
+            &kernel_dirs,
             &origins,
             &hosts,
         )

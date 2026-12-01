@@ -4,6 +4,7 @@ import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   BotIcon,
+  CpuIcon,
   DatabaseIcon,
   PackageSearchIcon,
   RefreshCwIcon,
@@ -21,6 +22,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
 import type { Agent, LLMProfile, MCPServer, SkillItem } from "@/lib/types";
 import { CveSearchTab } from "./components/cve-search-tab";
+import { KernelIntelTab } from "./components/kernel-intel-tab";
 import { LedgerTab } from "./components/ledger-tab";
 import { OverviewTab } from "./components/overview-tab";
 import { RoutingTab } from "./components/routing-tab";
@@ -168,8 +170,8 @@ function NexusHubContent() {
             ARTEX-Nexus Intelligence &amp; Multi-Agent Hub
           </h1>
           <p className="text-muted-foreground text-xs">
-            Offline Medium+ CVE/OSV/KEV corpus, 4 Streamable HTTP MCP servers, Scope Guard ledger, and tiered agent
-            routing.
+            Offline Medium+ CVE/OSV/KEV corpus, 5 Streamable HTTP MCP servers (incl. Syzbot + Sashiko), Scope Guard
+            ledger, and tiered agent routing.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -251,6 +253,9 @@ function NexusHubContent() {
           <TabsTrigger value="semver">
             <PackageSearchIcon className="mr-1.5 size-3.5" /> SemVer Check
           </TabsTrigger>
+          <TabsTrigger value="kernel">
+            <CpuIcon className="mr-1.5 size-3.5" /> Kernel Intel (Syzbot &amp; Sashiko)
+          </TabsTrigger>
           <TabsTrigger value="ledger">
             <ShieldCheckIcon className="mr-1.5 size-3.5" /> Scope Ledger &amp; Playbooks
           </TabsTrigger>
@@ -276,6 +281,10 @@ function NexusHubContent() {
 
         <TabsContent value="semver" className="mt-4">
           <SemverTab nexusUrl={nexusUrl} totalPackages={meta.total_packages} />
+        </TabsContent>
+
+        <TabsContent value="kernel" className="mt-4">
+          <KernelIntelTab nexusUrl={nexusUrl} />
         </TabsContent>
 
         <TabsContent value="ledger" className="mt-4">

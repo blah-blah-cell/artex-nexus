@@ -4,6 +4,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODE="native"
 SKIP_DB=0
+WITH_SASHIKO=0
+APPLY_ANTIGRAVITY=0
 CLIENT=""
 
 usage() {
@@ -13,6 +15,8 @@ Usage: ./scripts/install.sh [options]
 Options:
   --mode native|docker   Build local binaries (default) or start the Docker Compose stack
   --skip-db              Skip downloading the prebuilt CVE SQLite DB (cve-db-latest)
+  --with-sashiko         Also build integrated local Sashiko (vendor/sashiko -> target/release/sashiko)
+  --apply-antigravity    Write all 5 MCPs into ~/.gemini/{antigravity,config}/mcp_config.json and config/sashiko.toml
   --client <name>        Print MCP config JSON for: antigravity|claude|cursor|zcode|freebuff|artex
   -h, --help             Show this help
 EOF
@@ -26,6 +30,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-db)
       SKIP_DB=1
+      shift
+      ;;
+    --with-sashiko)
+      WITH_SASHIKO=1
+      shift
+      ;;
+    --apply-antigravity)
+      APPLY_ANTIGRAVITY=1
       shift
       ;;
     --client)
@@ -89,11 +101,17 @@ PY
 }
 
 cd "$REPO_ROOT"
-mkdir -p data data/receipts workspace
+mkdir -p data data/receipts data/auth data/sashiko workspace
+chmod 700 data/auth 2>/dev/null || true
 
 if [[ -d .git && ! -f vendor/ARTEX/go.mod ]]; then
   echo "[*] Initializing vendor/ARTEX git submodule..."
-  git submodule update --init --recursive
+  git submodule update --init --recursive vendor/ARTEX
+fi
+
+if [[ -d .git && "$WITH_SASHIKO" -eq 1 && ! -f vendor/sashiko/Cargo.toml ]]; then
+  echo "[*] Initializing vendor/sashiko git submodule..."
+  git submodule update --init --depth 1 vendor/sashiko
 fi
 
 ensure_env
@@ -123,14 +141,20 @@ command -v go >/dev/null 2>&1 || { echo "Missing required tool: go (install Go 1
 echo "[*] Building Rust workspace (nexus-sync, cve-intel-mcp)..."
 cargo build --release --locked --workspace
 
-echo "[*] Building Go MCP servers (patch-diff-mcp, scope-guard-mcp, attack-surface-mcp)..."
+echo "[*] Building Go MCP servers (patch-diff-mcp, scope-guard-mcp, attack-surface-mcp, kernel-intel-mcp)..."
 mkdir -p go/bin
 (
   cd go
   CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/patch-diff-mcp ./cmd/patch-diff-mcp
   CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/scope-guard-mcp ./cmd/scope-guard-mcp
   CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/attack-surface-mcp ./cmd/attack-surface-mcp
+  CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/kernel-intel-mcp ./cmd/kernel-intel-mcp
 )
+
+if [[ "$WITH_SASHIKO" -eq 1 ]]; then
+  echo "[*] Building integrated local Sashiko (vendor/sashiko -> target/release/sashiko)..."
+  ./scripts/build-sashiko.sh
+fi
 
 if [[ "$SKIP_DB" -eq 0 ]]; then
   echo "[*] Fetching prebuilt Medium+ CVE/OSV SQLite database..."
@@ -140,7 +164,11 @@ else
   echo "[*] Skipping CVE DB fetch (--skip-db). Run './target/release/nexus-sync fetch' or 'seed-kev' before querying."
 fi
 
-if [[ -n "$CLIENT" ]]; then
+if [[ "$APPLY_ANTIGRAVITY" -eq 1 ]]; then
+  echo ""
+  echo "[*] Wiring ARTEX-Nexus into Google Antigravity (v1)..."
+  ./target/release/nexus-sync init-antigravity --repo-root "$REPO_ROOT" --write --global-skills --provider "${SASHIKO_LLM_PROVIDER:-agy-cli}"
+elif [[ -n "$CLIENT" ]]; then
   echo ""
   echo "[*] MCP client config ($CLIENT):"
   ./target/release/nexus-sync init-mcp --client "$CLIENT" --repo-root "$REPO_ROOT"
@@ -148,7 +176,9 @@ fi
 
 echo ""
 echo "[+] ARTEX-Nexus native install complete."
-echo "    - Print MCP config:  ./target/release/nexus-sync init-mcp --client claude"
-echo "    - Local web console: ./target/release/nexus-sync serve --host 127.0.0.1 --port 8088"
-echo "    - Start HTTP MCPs:   ./scripts/start-mcps.sh start"
-echo "    - Full setup guide:  SETUP.md"
+echo "    - Antigravity v1 setup: ./target/release/nexus-sync init-antigravity --write --global-skills --provider agy-cli"
+echo "    - Build local Sashiko:  ./scripts/build-sashiko.sh (or make build-sashiko)"
+echo "    - Print MCP config:     ./target/release/nexus-sync init-mcp --client antigravity"
+echo "    - Local web console:    ./target/release/nexus-sync serve --host 127.0.0.1 --port 8088"
+echo "    - Start HTTP MCPs:      ./scripts/start-mcps.sh start"
+echo "    - Full setup guide:     SETUP.md"

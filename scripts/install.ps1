@@ -2,6 +2,8 @@ param(
     [ValidateSet("native", "docker")]
     [string]$Mode = "native",
     [switch]$SkipDb,
+    [switch]$WithSashiko,
+    [switch]$ApplyAntigravity,
     [ValidateSet("", "antigravity", "claude", "cursor", "zcode", "freebuff", "artex")]
     [string]$Client = ""
 )
@@ -35,11 +37,11 @@ function Ensure-EnvFile {
 
 Push-Location $RepoRoot
 try {
-    New-Item -ItemType Directory -Force -Path "data", "data\receipts", "workspace" | Out-Null
+    New-Item -ItemType Directory -Force -Path "data", "data\receipts", "data\auth", "data\sashiko", "workspace" | Out-Null
 
     if ((Test-Path ".git") -and -not (Test-Path "vendor\ARTEX\go.mod")) {
         Write-Host "[*] Initializing vendor/ARTEX git submodule..."
-        git submodule update --init --recursive
+        git submodule update --init --recursive vendor/ARTEX
         if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
     }
 
@@ -75,7 +77,7 @@ try {
     cargo build --release --locked --workspace
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
-    Write-Host "[*] Building Go MCP servers..."
+    Write-Host "[*] Building Go MCP servers (patch-diff-mcp, scope-guard-mcp, attack-surface-mcp, kernel-intel-mcp)..."
     New-Item -ItemType Directory -Force -Path "go\bin" | Out-Null
     Push-Location "go"
     try {
@@ -87,9 +89,15 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "go build scope-guard-mcp failed" }
         go build -trimpath -ldflags="-s -w" -o "bin\attack-surface-mcp.exe" ./cmd/attack-surface-mcp
         if ($LASTEXITCODE -ne 0) { throw "go build attack-surface-mcp failed" }
+        go build -trimpath -ldflags="-s -w" -o "bin\kernel-intel-mcp.exe" ./cmd/kernel-intel-mcp
+        if ($LASTEXITCODE -ne 0) { throw "go build kernel-intel-mcp failed" }
     } finally {
         if ($null -eq $prevCgo) { Remove-Item Env:CGO_ENABLED -ErrorAction SilentlyContinue } else { $env:CGO_ENABLED = $prevCgo }
         Pop-Location
+    }
+
+    if ($WithSashiko) {
+        & (Join-Path $RepoRoot "scripts\build-sashiko.ps1")
     }
 
     $syncBin = Join-Path $RepoRoot "target\release\nexus-sync.exe"
@@ -103,7 +111,11 @@ try {
         Write-Host "[*] Skipping CVE DB fetch (-SkipDb). Run '.\target\release\nexus-sync.exe fetch' before querying."
     }
 
-    if ($Client) {
+    if ($ApplyAntigravity) {
+        Write-Host ""
+        Write-Host "[*] Wiring ARTEX-Nexus into Google Antigravity (v1)..."
+        & $syncBin init-antigravity --repo-root $RepoRoot --write --global-skills --provider agy-cli
+    } elseif ($Client) {
         Write-Host ""
         Write-Host "[*] MCP client config ($Client):"
         & $syncBin init-mcp --client $Client --repo-root $RepoRoot
@@ -111,9 +123,11 @@ try {
 
     Write-Host ""
     Write-Host "[+] ARTEX-Nexus native install complete."
-    Write-Host "    - Print MCP config:  .\target\release\nexus-sync.exe init-mcp --client claude"
-    Write-Host "    - Local web console: .\target\release\nexus-sync.exe serve --host 127.0.0.1 --port 8088"
-    Write-Host "    - Full setup guide:  SETUP.md"
+    Write-Host "    - Antigravity v1 setup: .\target\release\nexus-sync.exe init-antigravity --write --global-skills --provider agy-cli"
+    Write-Host "    - Build local Sashiko:  .\scripts\build-sashiko.ps1"
+    Write-Host "    - Print MCP config:     .\target\release\nexus-sync.exe init-mcp --client antigravity"
+    Write-Host "    - Local web console:    .\target\release\nexus-sync.exe serve --host 127.0.0.1 --port 8088"
+    Write-Host "    - Full setup guide:     SETUP.md"
 } finally {
     Pop-Location
 }

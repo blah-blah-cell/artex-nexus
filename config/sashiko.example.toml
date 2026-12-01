@@ -1,0 +1,68 @@
+# ARTEX-Nexus integrated Sashiko configuration (config/sashiko.example.toml)
+# Copy or generate config/sashiko.toml via:
+#   ./target/release/nexus-sync sashiko configure --provider agy-cli
+#   ./target/release/nexus-sync init-antigravity
+#   or MCP tool: kernel-intel-mcp:sashiko_configure_llm
+#
+# Never store raw API keys in this file — use .env or CLI OAuth (agy / claude).
+
+# --- Default v1 Profile: Google Antigravity CLI (`agy`) OAuth / Subscription ---
+[ai]
+provider = "agy-cli"
+model = "gemini-4-argon"
+max_input_tokens = 120000
+max_interactions = 100
+
+[ai.agy_cli]
+# binary = "agy"
+# effort = "high"   # "low", "medium", "high", "xhigh", "max" (omit on base models to use per-stage effort)
+# context_window_size = 150000
+cleanup_conversations = true
+
+[review]
+# Lower concurrency on CLI subscription providers to avoid rate limits.
+concurrency = 2
+
+# --- Alternative Provider Presets (switch via `nexus-sync sashiko configure --provider <name>`) ---
+#
+# 1. Gemini API (export LLM_API_KEY=...):
+#    [ai]
+#    provider = "gemini"
+#    model = "gemini-4-argon"
+#    max_input_tokens = 900000
+#
+# 2. Anthropic Claude API (export ANTHROPIC_API_KEY=...):
+#    [ai]
+#    provider = "claude"
+#    model = "claude-sonnet-4-6"
+#    max_input_tokens = 120000
+#    [ai.claude]
+#    prompt_caching = true
+#    max_tokens = 32768
+#
+# 3. OpenAI Responses API (export OPENAI_API_KEY=...):
+#    [ai]
+#    provider = "openai"
+#    model = "gpt-5.4"
+#    [ai.openai_compat]
+#    api = "responses"
+#    max_tokens = 65536
+#    effort = "medium"
+#
+# 4. OpenAI-Compatible Gateway / OpenRouter / OrcaRouter / vLLM (export OPENAI_API_KEY=...):
+#    [ai]
+#    provider = "openai-compatible"
+#    model = "openai/gpt-4o-mini"
+#    [ai.openai_compat]
+#    base_url = "https://api.orcarouter.ai/v1"
+#    context_window_size = 128000
+#    max_tokens = 16384
+#
+# 5. Local Ollama (offline, no API key):
+#    [ai]
+#    provider = "ollama"
+#    model = "deepseek-v3"
+#    max_input_tokens = 28672
+#    [ai.ollama]
+#    base_url = "http://127.0.0.1:11434"
+#    context_window_size = 32768

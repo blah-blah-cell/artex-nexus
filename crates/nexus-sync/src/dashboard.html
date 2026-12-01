@@ -143,6 +143,99 @@
         <ul id="playbooksList" class="clean"></ul>
       </section>
     </div>
+
+    <section class="card">
+      <div class="row-top" style="justify-content:space-between;">
+        <div class="section-title" style="margin:0;">Kernel Intelligence: Syzbot &amp; Sashiko.dev Live Fetch + Integrated Local Sashiko</div>
+        <div id="kernelStatusPills" class="stats"><span class="pill">Checking kernel intel...</span></div>
+      </div>
+      <div class="grid" style="margin-top:12px;">
+        <div>
+          <form id="syzbotForm" class="controls">
+            <select id="syzNs">
+              <option value="upstream">upstream</option>
+              <option value="linux-next">linux-next</option>
+              <option value="linux-6.1">linux-6.1</option>
+              <option value="netbsd">netbsd</option>
+              <option value="openbsd">openbsd</option>
+            </select>
+            <select id="syzView">
+              <option value="open">Open Bugs</option>
+              <option value="fixed">Fixed</option>
+              <option value="subsystem">Subsystem</option>
+            </select>
+            <input id="syzSub" type="text" placeholder="Subsystem (e.g. netfilter)" style="max-width:150px;" />
+            <input id="syzQuery" type="text" placeholder="Filter title (e.g. UAF, KASAN)..." />
+            <button type="submit">Fetch Syzbot</button>
+          </form>
+          <div id="syzMeta" class="meta-row">Click Fetch Syzbot to query syzkaller.appspot.com live.</div>
+          <ul id="syzList" class="clean" style="margin-top:8px;"></ul>
+        </div>
+        <div>
+          <form id="sashikoForm" class="controls">
+            <select id="sashikoTarget">
+              <option value="sashiko.dev">sashiko.dev (Linux)</option>
+              <option value="gcc">gcc.sashiko.dev</option>
+              <option value="self">sashiko.sashiko.dev</option>
+              <option value="local">Local Sashiko (:8080)</option>
+            </select>
+            <select id="sashikoFeed">
+              <option value="patchsets">Patchsets</option>
+              <option value="bugs">Pre-existing Bugs</option>
+            </select>
+            <input id="sashikoQuery" type="text" placeholder="Filter patchsets/bugs..." />
+            <button type="submit">Fetch Sashiko</button>
+          </form>
+          <div id="sashikoMeta" class="meta-row">Click Fetch Sashiko to query live reviews or verified bugs.</div>
+          <ul id="sashikoList" class="clean" style="margin-top:8px;"></ul>
+        </div>
+      </div>
+
+      <div class="grid" style="margin-top:16px;">
+        <div class="card" style="background:#0d121c;">
+          <div class="section-title" style="margin-top:0;">Authorized Account Sign-In (0600 Local Vault)</div>
+          <div class="controls" style="margin-bottom:8px;">
+            <button type="button" id="syzGcloudBtn">Syzbot: Sign in via gcloud</button>
+            <input id="syzTokenInput" type="password" placeholder="Syzbot OAuth2 bearer or SACSID cookie" />
+            <select id="syzAuthKind">
+              <option value="bearer">OAuth2 Bearer</option>
+              <option value="cookie">AppEngine Cookie</option>
+            </select>
+            <button type="button" id="syzSaveAuthBtn">Save</button>
+            <button type="button" id="syzSignOutBtn" style="background:#263147;border-color:#263147;">Sign Out</button>
+          </div>
+          <div class="controls">
+            <input id="sashikoEmailInput" type="text" placeholder="Authorized sashiko.dev email (request magic link)" />
+            <button type="button" id="sashikoReqLinkBtn">Request Link</button>
+          </div>
+          <div class="controls" style="margin-top:8px;">
+            <input id="sashikoTokenInput" type="password" placeholder="Paste /auth/verify?token=... link or SASHIKO_API_TOKEN" />
+            <button type="button" id="sashikoVerifyBtn">Verify Link</button>
+            <button type="button" id="sashikoSaveTokBtn">Save Token</button>
+            <button type="button" id="sashikoSignOutBtn" style="background:#263147;border-color:#263147;">Sign Out</button>
+          </div>
+          <div id="kernelAuthMsg" class="meta-row">Credentials are stored in data/auth/credentials.json (0600) and never returned in responses.</div>
+        </div>
+        <div class="card" style="background:#0d121c;">
+          <div class="section-title" style="margin-top:0;">Local Sashiko LLM Provider Configuration (config/sashiko.toml)</div>
+          <form id="sashikoCfgForm" class="controls">
+            <select id="llmProvider">
+              <option value="agy-cli">agy-cli (Antigravity CLI OAuth - v1 Default)</option>
+              <option value="gemini">gemini (LLM_API_KEY)</option>
+              <option value="claude">claude (ANTHROPIC_API_KEY)</option>
+              <option value="claude-cli">claude-cli (Claude Code CLI)</option>
+              <option value="openai">openai (OPENAI_API_KEY)</option>
+              <option value="openai-compatible">openai-compatible (Custom Gateway)</option>
+              <option value="ollama">ollama (Local Offline)</option>
+            </select>
+            <input id="llmModel" type="text" placeholder="Model (e.g. gemini-4-argon, claude-sonnet-4-6)" />
+            <input id="llmBaseUrl" type="text" placeholder="Base URL (for openai-compatible / ollama)" />
+            <button type="submit">Write config/sashiko.toml</button>
+          </form>
+          <div id="sashikoCfgMsg" class="meta-row">API keys are read from .env or CLI OAuth — never saved inside TOML.</div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <script>
@@ -382,11 +475,178 @@
       }
     }
 
+    async function postJson(url, payload) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {})
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+      return data;
+    }
+
+    async function loadKernelStatus() {
+      const bar = document.getElementById("kernelStatusPills");
+      try {
+        const st = await fetchJson("/api/kernel/status");
+        clearNode(bar);
+        const syz = st.syzbot || {};
+        const sr = st.sashiko_remote || {};
+        const sl = st.sashiko_local || {};
+        bar.appendChild(el("span", "pill", "Syzbot: " + (syz.signed_in ? ("Signed in (" + (syz.account_email || syz.method) + ")") : "Public")));
+        bar.appendChild(el("span", "pill", "Sashiko.dev: " + (sr.signed_in ? ("Signed in (" + (sr.account_email || sr.method) + ")") : "Public")));
+        bar.appendChild(el("span", "pill", "Local Sashiko: " + (sl.sashiko_binary_found ? (sl.active_provider || "ready") : "not built")));
+        if (sl.active_provider) document.getElementById("llmProvider").value = sl.active_provider;
+        if (sl.active_model) document.getElementById("llmModel").value = sl.active_model;
+      } catch (err) {
+        clearNode(bar);
+        bar.appendChild(el("span", "pill", "Kernel status error: " + err.message));
+      }
+    }
+
+    async function runSyzbotFetch(e) {
+      e.preventDefault();
+      const ns = document.getElementById("syzNs").value;
+      const view = document.getElementById("syzView").value;
+      const sub = document.getElementById("syzSub").value.trim();
+      const q = document.getElementById("syzQuery").value.trim();
+      const meta = document.getElementById("syzMeta");
+      const list = document.getElementById("syzList");
+      meta.textContent = "Fetching syzbot live...";
+      clearNode(list);
+      try {
+        const data = await fetchJson("/api/kernel/syzbot/bugs?ns=" + encodeURIComponent(ns) + "&view=" + encodeURIComponent(view) + "&subsystem=" + encodeURIComponent(sub) + "&q=" + encodeURIComponent(q) + "&limit=20");
+        meta.textContent = "Returned " + (data.returned || 0) + " / " + (data.total_fetched || 0) + " bugs (" + (data.authenticated ? "authorized" : "public") + ")";
+        (data.bugs || []).forEach(b => {
+          const li = el("li");
+          const safe = safeHttpUrl(b.url || "");
+          if (safe) {
+            const a = el("a", "", b.title || "(untitled)");
+            a.href = safe;
+            a.target = "_blank";
+            a.rel = "noreferrer";
+            li.appendChild(a);
+          } else {
+            li.textContent = b.title || "(untitled)";
+          }
+          list.appendChild(li);
+        });
+      } catch (err) {
+        meta.textContent = "Syzbot fetch error: " + err.message;
+      }
+    }
+
+    async function runSashikoFetch(e) {
+      e.preventDefault();
+      const target = document.getElementById("sashikoTarget").value;
+      const feed = document.getElementById("sashikoFeed").value;
+      const q = document.getElementById("sashikoQuery").value.trim();
+      const meta = document.getElementById("sashikoMeta");
+      const list = document.getElementById("sashikoList");
+      meta.textContent = "Fetching sashiko live...";
+      clearNode(list);
+      try {
+        const ep = feed === "bugs" ? "/api/kernel/sashiko/bugs" : "/api/kernel/sashiko/patchsets";
+        const data = await fetchJson(ep + "?target=" + encodeURIComponent(target) + "&q=" + encodeURIComponent(q) + "&per_page=20");
+        const items = (data.data && Array.isArray(data.data.items)) ? data.data.items : [];
+        meta.textContent = "Returned " + items.length + " " + feed + " from " + (data.host || target) + " (" + (data.authenticated ? "authorized" : "public") + ")";
+        items.forEach(item => {
+          const label = item.subject || item.title || item.bugid || ("#" + (item.id || "?"));
+          const extra = item.status || item.severity || item.lifecycle_status || "";
+          list.appendChild(el("li", "", (extra ? "[" + extra + "] " : "") + label));
+        });
+      } catch (err) {
+        meta.textContent = "Sashiko fetch error: " + err.message;
+      }
+    }
+
+    document.getElementById("syzGcloudBtn").addEventListener("click", async () => {
+      const msg = document.getElementById("kernelAuthMsg");
+      try {
+        const res = await postJson("/api/kernel/auth/syzbot", { action: "gcloud" });
+        msg.textContent = "Syzbot signed in via gcloud (" + ((res.auth && res.auth.account_email) || "ok") + ").";
+        loadKernelStatus();
+      } catch (err) { msg.textContent = "Syzbot gcloud error: " + err.message; }
+    });
+    document.getElementById("syzSaveAuthBtn").addEventListener("click", async () => {
+      const msg = document.getElementById("kernelAuthMsg");
+      const kind = document.getElementById("syzAuthKind").value;
+      const val = document.getElementById("syzTokenInput").value.trim();
+      try {
+        const body = kind === "cookie" ? { action: "cookie", cookie: val } : { action: "bearer", bearer_token: val };
+        await postJson("/api/kernel/auth/syzbot", body);
+        document.getElementById("syzTokenInput").value = "";
+        msg.textContent = "Syzbot credential stored in 0600 vault.";
+        loadKernelStatus();
+      } catch (err) { msg.textContent = "Syzbot auth error: " + err.message; }
+    });
+    document.getElementById("syzSignOutBtn").addEventListener("click", async () => {
+      const msg = document.getElementById("kernelAuthMsg");
+      await postJson("/api/kernel/auth/syzbot", { action: "sign_out" }).catch(() => {});
+      msg.textContent = "Signed out of syzbot.";
+      loadKernelStatus();
+    });
+    document.getElementById("sashikoReqLinkBtn").addEventListener("click", async () => {
+      const msg = document.getElementById("kernelAuthMsg");
+      const email = document.getElementById("sashikoEmailInput").value.trim();
+      const target = document.getElementById("sashikoTarget").value;
+      try {
+        const res = await postJson("/api/kernel/auth/sashiko", { action: "request_link", target, email });
+        msg.textContent = res.next_step || "Sign-in link requested.";
+      } catch (err) { msg.textContent = "Sashiko request-link error: " + err.message; }
+    });
+    document.getElementById("sashikoVerifyBtn").addEventListener("click", async () => {
+      const msg = document.getElementById("kernelAuthMsg");
+      const token = document.getElementById("sashikoTokenInput").value.trim();
+      const target = document.getElementById("sashikoTarget").value;
+      try {
+        const res = await postJson("/api/kernel/auth/sashiko", { action: "verify_link", target, token });
+        document.getElementById("sashikoTokenInput").value = "";
+        msg.textContent = "Sashiko signed in as " + ((res.auth && res.auth.account_email) || "authorized user") + ".";
+        loadKernelStatus();
+      } catch (err) { msg.textContent = "Sashiko verify error: " + err.message; }
+    });
+    document.getElementById("sashikoSaveTokBtn").addEventListener("click", async () => {
+      const msg = document.getElementById("kernelAuthMsg");
+      const token = document.getElementById("sashikoTokenInput").value.trim();
+      const target = document.getElementById("sashikoTarget").value;
+      try {
+        await postJson("/api/kernel/auth/sashiko", { action: "sign_in_token", target, token });
+        document.getElementById("sashikoTokenInput").value = "";
+        msg.textContent = "Sashiko API token saved in 0600 vault.";
+        loadKernelStatus();
+      } catch (err) { msg.textContent = "Sashiko token error: " + err.message; }
+    });
+    document.getElementById("sashikoSignOutBtn").addEventListener("click", async () => {
+      const msg = document.getElementById("kernelAuthMsg");
+      const target = document.getElementById("sashikoTarget").value;
+      await postJson("/api/kernel/auth/sashiko", { action: "sign_out", target }).catch(() => {});
+      msg.textContent = "Signed out of " + target + ".";
+      loadKernelStatus();
+    });
+    document.getElementById("sashikoCfgForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById("sashikoCfgMsg");
+      try {
+        const res = await postJson("/api/kernel/sashiko/config", {
+          provider: document.getElementById("llmProvider").value,
+          model: document.getElementById("llmModel").value.trim(),
+          base_url: document.getElementById("llmBaseUrl").value.trim()
+        });
+        msg.textContent = "Saved " + (res.settings_path || "config/sashiko.toml") + " (" + res.provider + " / " + res.model + "). " + (res.credential_guidance || "");
+        loadKernelStatus();
+      } catch (err) { msg.textContent = "Config error: " + err.message; }
+    });
+
     document.getElementById("searchForm").addEventListener("submit", runSearch);
     document.getElementById("pkgForm").addEventListener("submit", runPkgCheck);
+    document.getElementById("syzbotForm").addEventListener("submit", runSyzbotFetch);
+    document.getElementById("sashikoForm").addEventListener("submit", runSashikoFetch);
     loadStats();
     runSearch();
     loadReceiptsAndPlaybooks();
+    loadKernelStatus();
   </script>
 </body>
 </html>

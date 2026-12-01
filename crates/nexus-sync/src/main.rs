@@ -1,6 +1,7 @@
 mod bootstrap;
 mod fetch;
 mod ingest;
+mod kernel_intel;
 mod scan;
 mod server;
 
@@ -38,7 +39,7 @@ enum McpClientKind {
 #[derive(Parser)]
 #[command(
     name = "nexus-sync",
-    about = "CVE/OSV/KEV/EPSS SQLite builder, release fetcher, lockfile scanner, web console, and ARTEX bootstrapper"
+    about = "CVE/OSV/KEV/EPSS SQLite builder, release fetcher, lockfile scanner, web console, kernel intel auth/Sashiko CLI, Antigravity v1 setup, and ARTEX bootstrapper"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -148,7 +149,73 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo_root: PathBuf,
     },
-    /// Run the local offline web console for CVEs, SemVer checks, receipts, and playbooks
+    /// One-command Antigravity v1 integration: MCP configs, skills, and local Sashiko LLM config
+    InitAntigravity {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+        #[arg(
+            long,
+            help = "Merge all 5 ARTEX-Nexus MCP servers into ~/.gemini/antigravity/mcp_config.json and ~/.gemini/config/mcp_config.json"
+        )]
+        write: bool,
+        #[arg(
+            long,
+            help = "Also copy .agents/skills/* into ~/.gemini/skills/ for cross-workspace Antigravity use"
+        )]
+        global_skills: bool,
+        #[arg(
+            long,
+            env = "SASHIKO_LLM_PROVIDER",
+            default_value = "agy-cli",
+            help = "LLM provider for integrated local Sashiko (agy-cli, gemini, claude, claude-cli, openai, openai-compatible, ollama)"
+        )]
+        provider: String,
+        #[arg(long, env = "SASHIKO_LLM_MODEL")]
+        model: Option<String>,
+        #[arg(long)]
+        base_url: Option<String>,
+    },
+    /// Manage authorized account sign-in for syzbot and sashiko.dev (0600 vault)
+    Auth {
+        #[arg(
+            long,
+            env = "NEXUS_AUTH_DIR",
+            default_value = "data/auth",
+            global = true
+        )]
+        auth_dir: PathBuf,
+        #[arg(
+            long,
+            env = "SASHIKO_STATE_DIR",
+            default_value = "data/sashiko",
+            global = true
+        )]
+        sashiko_state_dir: PathBuf,
+        #[arg(
+            long,
+            env = "SASHIKO_LOCAL_URL",
+            default_value = "http://127.0.0.1:8080",
+            global = true
+        )]
+        sashiko_local_url: String,
+        #[command(subcommand)]
+        action: AuthCommand,
+    },
+    /// Configure and inspect the integrated local Sashiko engine inside ARTEX-Nexus
+    Sashiko {
+        #[arg(
+            long,
+            env = "SCOPE_CONFIG_DIR",
+            default_value = "config",
+            global = true
+        )]
+        config_dir: PathBuf,
+        #[arg(long, default_value = ".", global = true)]
+        repo_root: PathBuf,
+        #[command(subcommand)]
+        action: SashikoCommand,
+    },
+    /// Run the local web console for CVEs, SemVer checks, receipts, playbooks, syzbot, and sashiko.dev
     Serve {
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
@@ -164,6 +231,20 @@ enum Command {
         receipts_dir: PathBuf,
         #[arg(long, default_value = "knowledge")]
         knowledge_dir: PathBuf,
+        #[arg(long, env = "SCOPE_CONFIG_DIR", default_value = "config")]
+        config_dir: PathBuf,
+        #[arg(long, env = "NEXUS_AUTH_DIR", default_value = "data/auth")]
+        auth_dir: PathBuf,
+        #[arg(long, env = "SASHIKO_STATE_DIR", default_value = "data/sashiko")]
+        sashiko_state_dir: PathBuf,
+        #[arg(
+            long,
+            env = "SASHIKO_LOCAL_URL",
+            default_value = "http://127.0.0.1:8080"
+        )]
+        sashiko_local_url: String,
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
         #[arg(
             long = "cors-origin",
             env = "NEXUS_CORS_ORIGINS",
@@ -172,8 +253,95 @@ enum Command {
         )]
         cors_origins: Vec<String>,
     },
-    /// Configure a running ARTEX instance with the 4 MCPs, 8 skills, prompts, traffic binding, and caps
+    /// Configure a running ARTEX instance with the 5 MCPs, 12 skills, prompts, traffic binding, and caps
     Bootstrap(Box<BootstrapArgs>),
+}
+
+#[derive(Subcommand)]
+enum AuthCommand {
+    /// Show current syzbot and sashiko.dev sign-in status (never prints raw tokens)
+    Status {
+        #[arg(long, default_value = "sashiko.dev")]
+        target: String,
+    },
+    /// Sign in to syzbot using Google OAuth2 (`gcloud auth print-access-token`)
+    SyzbotGcloud,
+    /// Sign in to syzbot using a Google OAuth2 bearer token
+    SyzbotToken {
+        #[arg(long, env = "SYZBOT_BEARER_TOKEN")]
+        token: String,
+        #[arg(long)]
+        email: Option<String>,
+    },
+    /// Sign in to syzbot using an AppEngine SACSID session cookie
+    SyzbotCookie {
+        #[arg(long, env = "SYZBOT_COOKIE")]
+        cookie: String,
+        #[arg(long)]
+        email: Option<String>,
+    },
+    /// Sign out of syzbot
+    SyzbotSignOut,
+    /// Request an email sign-in magic link for an authorized maintainer/ACL account on sashiko.dev
+    SashikoRequestLink {
+        #[arg(long)]
+        email: String,
+        #[arg(long, default_value = "sashiko.dev")]
+        target: String,
+    },
+    /// Verify a Sashiko email sign-in link (/auth/verify?token=...) or raw token and save session JWT
+    SashikoVerify {
+        #[arg(long)]
+        token: String,
+        #[arg(long, default_value = "sashiko.dev")]
+        target: String,
+    },
+    /// Mint a longer-lived scoped Sashiko API token from an active interactive session
+    SashikoMintToken {
+        #[arg(long)]
+        max_bug_access: Option<String>,
+        #[arg(long, default_value = "sashiko.dev")]
+        target: String,
+    },
+    /// Save an existing Sashiko API token, session JWT, or local operator token
+    SashikoToken {
+        #[arg(long, env = "SASHIKO_API_TOKEN")]
+        token: String,
+        #[arg(long, default_value = "sashiko.dev")]
+        target: String,
+    },
+    /// Sign out of a Sashiko host
+    SashikoSignOut {
+        #[arg(long, default_value = "sashiko.dev")]
+        target: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum SashikoCommand {
+    /// Check integrated local Sashiko binary, prompts, agy CLI, and active LLM provider config
+    Status,
+    /// Write config/sashiko.toml with a fitting LLM provider preset (never stores raw API keys)
+    Configure {
+        #[arg(long, default_value = "agy-cli")]
+        provider: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        base_url: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long)]
+        openai_api: Option<String>,
+        #[arg(long)]
+        concurrency: Option<usize>,
+        #[arg(long)]
+        enable_daemon: bool,
+        #[arg(long, default_value_t = 8080)]
+        daemon_port: u16,
+        #[arg(long)]
+        git_repo_path: Option<String>,
+    },
 }
 
 #[derive(Args)]
@@ -311,7 +479,8 @@ fn cmd_init_mcp(client: McpClientKind, repo_root: &Path) -> Result<()> {
                     "cve-intel-mcp": "http://cve-intel-mcp:8901/mcp",
                     "patch-diff-mcp": "http://patch-diff-mcp:8902/mcp",
                     "scope-guard-mcp": "http://scope-guard-mcp:8903/mcp",
-                    "attack-surface-mcp": "http://attack-surface-mcp:8904/mcp"
+                    "attack-surface-mcp": "http://attack-surface-mcp:8904/mcp",
+                    "kernel-intel-mcp": "http://kernel-intel-mcp:8905/mcp"
                 }
             }))?
         );
@@ -336,9 +505,15 @@ fn cmd_init_mcp(client: McpClientKind, repo_root: &Path) -> Result<()> {
         .join("go")
         .join("bin")
         .join(format!("attack-surface-mcp{ext}"));
+    let kernel_bin = root
+        .join("go")
+        .join("bin")
+        .join(format!("kernel-intel-mcp{ext}"));
     let db_path = root.join("data").join("cve_kb_med_plus.sqlite");
     let cfg_dir = root.join("config");
     let state_dir = root.join("data").join("receipts");
+    let auth_dir = root.join("data").join("auth");
+    let workspace_dir = root.join("workspace");
 
     let output = if client == McpClientKind::Zcode {
         json!({
@@ -367,30 +542,19 @@ fn cmd_init_mcp(client: McpClientKind, repo_root: &Path) -> Result<()> {
                         "command": surface_bin,
                         "args": ["--transport", "stdio", "--workspace-dir", root],
                         "timeoutMs": 30000
+                    },
+                    "kernel-intel-mcp": {
+                        "type": "stdio",
+                        "command": kernel_bin,
+                        "args": ["--transport", "stdio", "--config-dir", cfg_dir, "--auth-dir", auth_dir, "--workspace-dir", workspace_dir, "--repo-root", root],
+                        "timeoutMs": 30000
                     }
                 }
             }
         })
     } else {
         json!({
-            "mcpServers": {
-                "cve-intel-mcp": {
-                    "command": cve_bin,
-                    "args": ["--transport", "stdio", "--db-path", db_path]
-                },
-                "patch-diff-mcp": {
-                    "command": patch_bin,
-                    "args": ["--transport", "stdio"]
-                },
-                "scope-guard-mcp": {
-                    "command": scope_bin,
-                    "args": ["--transport", "stdio", "--config-dir", cfg_dir, "--state-dir", state_dir]
-                },
-                "attack-surface-mcp": {
-                    "command": surface_bin,
-                    "args": ["--transport", "stdio", "--workspace-dir", root]
-                }
-            }
+            "mcpServers": kernel_intel::antigravity_mcp_servers_json(&root)
         })
     };
 
@@ -498,14 +662,146 @@ fn main() -> Result<()> {
         } => scan::cmd_scan(&path, &db, json, sarif.as_deref(), fail_on, max_depth)?,
         Command::Doctor { db } => cmd_doctor(&db)?,
         Command::InitMcp { client, repo_root } => cmd_init_mcp(client, &repo_root)?,
+        Command::InitAntigravity {
+            repo_root,
+            write,
+            global_skills,
+            provider,
+            model,
+            base_url,
+        } => {
+            let out = kernel_intel::init_antigravity(
+                &repo_root,
+                write,
+                global_skills,
+                &provider,
+                model,
+                base_url,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Command::Auth {
+            auth_dir,
+            sashiko_state_dir,
+            sashiko_local_url,
+            action,
+        } => {
+            let out = match action {
+                AuthCommand::Status { target } => {
+                    let (_, cred_host, _) =
+                        kernel_intel::resolve_sashiko_target(&target, &sashiko_local_url)?;
+                    json!({
+                        "syzbot": kernel_intel::syzbot_auth_status(&auth_dir),
+                        "sashiko": kernel_intel::sashiko_auth_status(&auth_dir, &cred_host, &sashiko_state_dir),
+                    })
+                }
+                AuthCommand::SyzbotGcloud => kernel_intel::syzbot_sign_in_gcloud(&auth_dir)?,
+                AuthCommand::SyzbotToken { token, email } => {
+                    kernel_intel::syzbot_sign_in_bearer(&auth_dir, &token, email)?
+                }
+                AuthCommand::SyzbotCookie { cookie, email } => {
+                    kernel_intel::syzbot_sign_in_cookie(&auth_dir, &cookie, email)?
+                }
+                AuthCommand::SyzbotSignOut => kernel_intel::syzbot_sign_out(&auth_dir)?,
+                AuthCommand::SashikoRequestLink { email, target } => {
+                    kernel_intel::sashiko_request_link(&target, &sashiko_local_url, &email)?
+                }
+                AuthCommand::SashikoVerify { token, target } => kernel_intel::sashiko_verify_link(
+                    &auth_dir,
+                    &sashiko_state_dir,
+                    &target,
+                    &sashiko_local_url,
+                    &token,
+                )?,
+                AuthCommand::SashikoMintToken {
+                    max_bug_access,
+                    target,
+                } => kernel_intel::sashiko_mint_api_token(
+                    &auth_dir,
+                    &sashiko_state_dir,
+                    &target,
+                    &sashiko_local_url,
+                    max_bug_access.as_deref(),
+                )?,
+                AuthCommand::SashikoToken { token, target } => kernel_intel::sashiko_sign_in_token(
+                    &auth_dir,
+                    &sashiko_state_dir,
+                    &target,
+                    &sashiko_local_url,
+                    &token,
+                )?,
+                AuthCommand::SashikoSignOut { target } => kernel_intel::sashiko_sign_out(
+                    &auth_dir,
+                    &sashiko_state_dir,
+                    &target,
+                    &sashiko_local_url,
+                )?,
+            };
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Command::Sashiko {
+            config_dir,
+            repo_root,
+            action,
+        } => {
+            let out = match action {
+                SashikoCommand::Status => {
+                    kernel_intel::local_sashiko_status(&repo_root, &config_dir)
+                }
+                SashikoCommand::Configure {
+                    provider,
+                    model,
+                    base_url,
+                    effort,
+                    openai_api,
+                    concurrency,
+                    enable_daemon,
+                    daemon_port,
+                    git_repo_path,
+                } => kernel_intel::write_sashiko_config(
+                    &config_dir,
+                    &kernel_intel::SashikoLlmConfigOpts {
+                        provider,
+                        model,
+                        base_url,
+                        effort,
+                        openai_api,
+                        concurrency,
+                        enable_daemon,
+                        daemon_port,
+                        git_repo_path,
+                    },
+                )?,
+            };
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
         Command::Serve {
             host,
             port,
             db,
             receipts_dir,
             knowledge_dir,
+            config_dir,
+            auth_dir,
+            sashiko_state_dir,
+            sashiko_local_url,
+            repo_root,
             cors_origins,
-        } => server::cmd_serve(&host, port, db, receipts_dir, knowledge_dir, cors_origins)?,
+        } => server::cmd_serve(
+            &host,
+            port,
+            db,
+            receipts_dir,
+            knowledge_dir,
+            server::KernelServeDirs {
+                repo_root,
+                config_dir,
+                auth_dir,
+                sashiko_state_dir,
+                sashiko_local_url,
+            },
+            cors_origins,
+        )?,
         Command::Bootstrap(args) => {
             let BootstrapArgs {
                 artex_url,
@@ -1134,5 +1430,108 @@ Test
         assert!(remerged.starts_with("Base prompt."));
         assert!(remerged.ends_with("Custom operator instructions.\n"));
         assert_eq!(remerged, bootstrap::merge_prompt(&remerged, &block));
+        assert!(block.contains("kernel-intel-mcp"));
+        assert!(block.contains("syzbot_list_bugs"));
+        assert!(block.contains("sashiko_local_review"));
+
+        // Legacy V2 prompt blocks upgrade cleanly to V3 while keeping trailing text.
+        let legacy_v2 = "Base prompt.\n\n<!-- ARTEX-NEXUS-CONTEXT-V2 -->\nOld block\n<!-- /ARTEX-NEXUS-CONTEXT-V2 -->\n\nKeep me.";
+        let upgraded = bootstrap::merge_prompt(legacy_v2, &block);
+        assert!(upgraded.contains("ARTEX-NEXUS-CONTEXT-V3"));
+        assert!(!upgraded.contains("Old block"));
+        assert!(upgraded.ends_with("Keep me.\n"));
+    }
+
+    #[test]
+    fn kernel_intel_vault_sashiko_config_and_http_endpoints_work() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("k.sqlite");
+        let r1 = parse_cve5_value(
+            &sample_cve("CVE-2026-3000", Some(8.8), "CWE-416", "PUBLISHED"),
+            &HashMap::new(),
+            &HashMap::new(),
+            4.0,
+        )
+        .unwrap();
+        write_records_to_db(&db, &[r1], 4.0, None, None, None).unwrap();
+
+        let receipts_dir = dir.path().join("receipts");
+        let knowledge_dir = dir.path().join("knowledge");
+        let config_dir = dir.path().join("config");
+        let auth_dir = dir.path().join("auth");
+        fs::create_dir_all(&receipts_dir).unwrap();
+        fs::create_dir_all(&knowledge_dir).unwrap();
+
+        let mut server = server::spawn_dashboard_with_kernel(
+            "127.0.0.1:0",
+            db,
+            receipts_dir,
+            knowledge_dir,
+            server::KernelServeDirs {
+                repo_root: dir.path().to_path_buf(),
+                config_dir: config_dir.clone(),
+                auth_dir: auth_dir.clone(),
+                sashiko_state_dir: dir.path().join("sashiko"),
+                sashiko_local_url: "http://127.0.0.1:8080".to_string(),
+            },
+            default_cors_origins(),
+        )
+        .unwrap();
+        let addr = server.addr;
+        let client = Client::new();
+
+        // Save Sashiko LLM config via HTTP POST (agy-cli default for Antigravity v1).
+        let cfg_resp: Value = client
+            .post(format!("http://{addr}/api/kernel/sashiko/config"))
+            .json(&json!({"provider": "agy-cli", "model": "gemini-4-carbon"}))
+            .send()
+            .unwrap()
+            .json()
+            .unwrap();
+        assert_eq!(cfg_resp["status"], "configured");
+        assert_eq!(cfg_resp["provider"], "agy-cli");
+        let toml_text = fs::read_to_string(config_dir.join("sashiko.toml")).unwrap();
+        assert!(toml_text.contains("provider = \"agy-cli\""));
+        assert!(toml_text.contains("[ai.agy_cli]"));
+
+        // Save syzbot bearer credential via HTTP POST and verify status redacts raw secret.
+        let auth_resp: Value = client
+            .post(format!("http://{addr}/api/kernel/auth/syzbot"))
+            .json(&json!({"action": "bearer", "bearer_token": "secret-oauth-token", "account_email": "dev@kernel.org"}))
+            .send()
+            .unwrap()
+            .json()
+            .unwrap();
+        assert_eq!(auth_resp["status"], "signed_in");
+
+        let st: Value = client
+            .get(format!("http://{addr}/api/kernel/status"))
+            .send()
+            .unwrap()
+            .json()
+            .unwrap();
+        assert_eq!(st["syzbot"]["signed_in"], true);
+        assert_eq!(st["syzbot"]["account_email"], "dev@kernel.org");
+        assert!(st["syzbot"].get("bearer_token").is_none());
+        assert_eq!(st["sashiko_local"]["active_provider"], "agy-cli");
+        assert_eq!(st["sashiko_local"]["active_model"], "gemini-4-carbon");
+
+        // Evil origin on POST must be rejected with 403.
+        let evil_post = client
+            .post(format!("http://{addr}/api/kernel/sashiko/config"))
+            .header("Origin", "https://evil.example")
+            .json(&json!({"provider": "ollama"}))
+            .send()
+            .unwrap();
+        assert_eq!(evil_post.status().as_u16(), 403);
+
+        // Antigravity v1 init returns all 5 MCP servers.
+        let ag = kernel_intel::init_antigravity(dir.path(), false, false, "agy-cli", None, None)
+            .unwrap();
+        assert!(ag["mcpServers"].get("kernel-intel-mcp").is_some());
+        assert!(ag["mcpServers"].get("cve-intel-mcp").is_some());
+        assert_eq!(ag["client"], "antigravity-v1");
+
+        server.stop();
     }
 }

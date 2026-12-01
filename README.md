@@ -8,7 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![M8ven Score](https://m8ven.ai/badge/mcp/blah-blah-cell-artex-nexus-77mfaz?v=4e628846d3d416865dcff9957ca8d424)](https://m8ven.ai/mcp/blah-blah-cell-artex-nexus-77mfaz?s=readme)
 
-ARTEX-Nexus packages a local CVE/OSV/writeup SQLite database, four compiled MCP servers (Rust and Go, 21 tools total), an offline lockfile scanner, and [`BaaRai/ARTEX`](https://github.com/BaaRai/ARTEX) integration for authorized security testing and vulnerability research.
+ARTEX-Nexus packages a local CVE/OSV/writeup SQLite database, five compiled MCP servers (Rust and Go, 35 tools total) including live **syzbot** + **sashiko.dev** intelligence and an integrated local [`sashiko-dev/sashiko`](https://github.com/sashiko-dev/sashiko) review engine, an offline lockfile scanner, first-class **Google Antigravity (v1)** workspace rules/skills/workflows, and [`BaaRai/ARTEX`](https://github.com/BaaRai/ARTEX) integration for authorized security testing and vulnerability research.
 
 Only run this against systems you own or have explicit scope to test. See [SECURITY.md](SECURITY.md).
 
@@ -23,92 +23,105 @@ Run `nexus-sync doctor` (or the `get_kb_stats` MCP tool) against your downloaded
 ```mermaid
 flowchart TB
     ARTEX["BaaRai/ARTEX (Go + Next.js + Postgres)"]
-    IDE["MCP Clients (stdio)"]
+    AGY["Google Antigravity v1 (IDE + agy CLI)\n.agents/{rules,skills,workflows} + GEMINI.md"]
 
-    subgraph Rust["Rust Workspace"]
-        SYNC["nexus-sync\nDB builder, fetcher, SBOM scanner, web UI, bootstrapper"]
+    subgraph Rust["Rust Workspace + Integrated Sashiko"]
+        SYNC["nexus-sync\nDB builder, fetcher, SBOM scanner, web UI, auth/sashiko CLI, Antigravity init"]
         CVE["cve-intel-mcp (:8901)\n9 tools: FTS5 CVEs, writeups, OSV SemVer, CWEs"]
+        SASHIKO["Local Sashiko (vendor/sashiko -> target/release/sashiko)\nMulti-stage kernel/OSS review + scan (agy-cli / API LLMs)"]
     end
 
     subgraph Go["Go MCP Services"]
         PATCH["patch-diff-mcp (:8902)\nGitHub/GitLab commit & PR diffs"]
         SCOPE["scope-guard-mcp (:8903)\nScope allowlists + SHA-256 ledger"]
         SURFACE["attack-surface-mcp (:8904)\nOpenAPI, JS endpoints, sinks, JWT/headers"]
+        KERNEL["kernel-intel-mcp (:8905)\n14 tools: Live syzbot, sashiko.dev, authorized auth, local Sashiko"]
     end
 
     DB[("data/cve_kb_med_plus.sqlite")]
-    SKILLS["skills/*/SKILL.md"]
+    AUTH[("data/auth/credentials.json (0600)")]
+    SKILLS["skills/ & .agents/skills/"]
 
     SYNC -. "ETag + SHA-256 + rename" .-> DB
     ARTEX -- "HTTP /mcp" --> CVE
     ARTEX -- "HTTP /mcp" --> PATCH
     ARTEX -- "HTTP /mcp" --> SCOPE
     ARTEX -- "HTTP /mcp" --> SURFACE
+    ARTEX -- "HTTP /mcp" --> KERNEL
     ARTEX -- "ARTEX_SKILL_DIR" --> SKILLS
-    IDE -- "stdio" --> CVE
-    IDE -- "stdio" --> PATCH
-    IDE -- "stdio" --> SCOPE
-    IDE -- "stdio" --> SURFACE
+    AGY -- "stdio" --> CVE
+    AGY -- "stdio" --> PATCH
+    AGY -- "stdio" --> SCOPE
+    AGY -- "stdio" --> SURFACE
+    AGY -- "stdio" --> KERNEL
+    KERNEL --> AUTH
+    KERNEL --> SASHIKO
     CVE --> DB
 ```
 
 ## What's included
 
 ### `nexus-sync` (`crates/nexus-sync`)
-- `fetch`: pulls `cve_kb_med_plus.sqlite.zst` from GitHub Releases with ETag caching (`304`), verifies `SHA256SUMS.txt` (fails if missing unless `--allow-unverified`), runs `PRAGMA quick_check`, and swaps the file in place.
-- `build`: builds the SQLite database locally across multiple threads using `rayon`.
-- `scan`: checks lockfiles and manifests offline across 10 formats (`package-lock.json`, `package.json` pinned versions, `yarn.lock`, `pnpm-lock.yaml`, `requirements.txt`, `poetry.lock`, `go.mod`, `Cargo.lock`, `composer.lock`, `pom.xml`), exports SARIF 2.1.0, and supports `--fail-on <medium|high|critical>`.
-- `serve`: runs the local web console (`127.0.0.1:8088` by default, CORS allowlist via `--cors-origin`) for CVE/writeup search, SemVer checks, SHA-256 receipt verification, and local playbooks.
-- `bootstrap`: configures a running ARTEX instance with the 4 HTTP MCP servers, all 8 skills, role prompts, `traffic_capture` + `agent_traffic_binding`, turn caps, and optional proxy header rewrite rules.
-- `init-mcp` / `doctor`: prints MCP client config JSON and checks DB health.
+- `fetch` / `build` / `seed-kev` / `doctor`: builds or pulls `cve_kb_med_plus.sqlite.zst` with ETag caching, `SHA256SUMS.txt` verification, and `PRAGMA quick_check`.
+- `scan`: offline lockfile/manifest scanner across 10 formats with SARIF 2.1.0 export and `--fail-on <medium|high|critical>`.
+- `serve`: local web console (`127.0.0.1:8088`, strict CORS allowlist) with CVE/writeup search, SemVer checks, SHA-256 receipt verification, local playbooks, **live syzbot + sashiko.dev browser**, **authorized account sign-in**, and **local Sashiko LLM provider configurator**.
+- `init-antigravity`: one-command Google Antigravity v1 setup — merges all 5 MCP servers into `~/.gemini/{antigravity,config}/mcp_config.json`, installs `.agents/skills/*` into `~/.gemini/skills/`, and writes `config/sashiko.toml` (default `provider = "agy-cli"`).
+- `auth`: CLI sign-in manager for authorized **syzbot** (`syzbot-gcloud`, `syzbot-token`, `syzbot-cookie`) and **sashiko.dev** (`sashiko-request-link`, `sashiko-verify`, `sashiko-mint-token`, `sashiko-token`), storing host-scoped credentials in `data/auth/credentials.json` (`0600`).
+- `sashiko`: configures `config/sashiko.toml` (`agy-cli`, `gemini`, `claude`, `claude-cli`, `openai`, `openai-compatible`, `ollama`, `bedrock`, `vertex`) and checks integrated local Sashiko readiness.
+- `bootstrap`: configures a running ARTEX instance with all 5 HTTP MCP servers, all 12 skills, updated V3 role prompts, `traffic_capture` + `agent_traffic_binding`, turn caps, and optional proxy header rewrite rules.
 
-### MCP servers (stdio + HTTP `/mcp`)
-- `cve-intel-mcp` (`:8901`, Rust, 9 tools): `search_cves`, `search_writeups`, `get_cve_details`, `match_product_cves`, `check_package_version`, `scan_dependencies`, `list_cwe_writeups`, `whats_new`, `get_kb_stats`. Pooled read-only SQLite connections reload automatically when the DB file changes.
-- `patch-diff-mcp` (`:8902`, Go, 2 tools): `fetch_cve_patch_diff`, `extract_diff_hunks`. Fetches unified diffs from `github.com`, `api.github.com`, and `gitlab.com` with redirects disabled and private/reserved IPs blocked at dial time. Sends `GITHUB_TOKEN` only to `api.github.com`.
-- `scope-guard-mcp` (`:8903`, Go, 6 tools): `load_scope_policy`, `check_target_in_scope`, `list_in_scope_assets`, `record_evidence_receipt`, `verify_ledger_chain`, `export_report`. Loads YAML/JSON scope policies confined to `SCOPE_CONFIG_DIR`, supports `--default-policy` at startup, isolates scopes by `scope_id`, and writes a SHA-256 hash-chained `receipts.jsonl` that exports to Markdown or SARIF 2.1.0.
-- `attack-surface-mcp` (`:8904`, Go, 4 tools): `audit_openapi_spec`, `scan_source_sinks`, `inspect_jwt_and_headers`, `extract_js_endpoints`. Runs offline OpenAPI audits (resolving `#/components/schemas` `$ref`s), JS bundle endpoint/version extraction, static source sink scans (all file reads confined to `--workspace-dir` / `ATTACK_SURFACE_ROOT`), and JWT + HTTP header/cookie checks.
+### MCP servers (stdio + HTTP `/mcp`, 35 tools total)
+- `cve-intel-mcp` (`:8901`, Rust, 9 tools): `search_cves`, `search_writeups`, `get_cve_details`, `match_product_cves`, `check_package_version`, `scan_dependencies`, `list_cwe_writeups`, `whats_new`, `get_kb_stats`.
+- `patch-diff-mcp` (`:8902`, Go, 2 tools): `fetch_cve_patch_diff`, `extract_diff_hunks`.
+- `scope-guard-mcp` (`:8903`, Go, 6 tools): `load_scope_policy`, `check_target_in_scope`, `list_in_scope_assets`, `record_evidence_receipt`, `verify_ledger_chain`, `export_report`.
+- `attack-surface-mcp` (`:8904`, Go, 4 tools): `audit_openapi_spec`, `scan_source_sinks`, `inspect_jwt_and_headers`, `extract_js_endpoints`.
+- `kernel-intel-mcp` (`:8905`, Go, 14 tools):
+  - **Syzbot live fetch & auth**: `syzbot_list_bugs`, `syzbot_get_bug`, `syzbot_fetch_artifact`, `syzbot_auth`.
+  - **Sashiko.dev live fetch & auth**: `sashiko_list_patchsets`, `sashiko_get_review`, `sashiko_list_bugs`, `sashiko_get_bug`, `sashiko_auth`.
+  - **Integrated local Sashiko (`vendor/sashiko`)**: `sashiko_local_status`, `sashiko_configure_llm`, `sashiko_local_review`, `sashiko_local_scan`, `sashiko_local_submit`.
 
-### UI overlay and skills
-- `ui-overlay/` + `scripts/build-artex-ui.{sh,ps1}`: embeds a `/nexus` page into `BaaRai/ARTEX` (`-tags embedui`) without modifying `vendor/ARTEX`. Shows agent routing status, MCP tool refresh, CVE/SemVer lookups, receipt verification, and OpenAI-compatible model routing.
-- `skills/*/SKILL.md`: 8 skill playbooks, including `spa-js-endpoint-hunting` and `smart-api-fuzzing` (routes upstream [`schemathesis/schemathesis`](https://github.com/schemathesis/schemathesis) and [`Endava/cats`](https://github.com/Endava/cats) through ARTEX's capture proxy).
+### Google Antigravity v1 Integration, UI overlay & Skills
+- **`GEMINI.md` + `.agents/{rules,skills,workflows}`**: native Antigravity workspace rules (`artex-nexus-core.md`, `kernel-intel-syzbot-sashiko.md`, `antigravity-subagent-routing.md`), slash-command workflows (`/syzbot-triage`, `/sashiko-review`, `/kernel-hunt`, `/antigravity-setup`), all 12 ARTEX-Nexus skills, plus 4 integrated Antigravity default agent skills (`env-setup`, `github-security-ops`, `subagent-orchestration`, `interactive-security-briefing`).
+- **`ui-overlay/` + `scripts/build-artex-ui.{sh,ps1}`**: embeds `/nexus` into `BaaRai/ARTEX` without modifying `vendor/ARTEX`, now including a dedicated **Kernel Intel (Syzbot & Sashiko)** tab alongside agent routing, CVE/SemVer lookups, and receipt verification.
 
 ## Quick start
 
-Full setup steps, environment variables, and troubleshooting live in [SETUP.md](SETUP.md).
+Full setup steps, authorized sign-in guides, Sashiko LLM presets, and troubleshooting live in [SETUP.md](SETUP.md).
 
-Clone with the upstream `BaaRai/ARTEX` submodule:
+Clone with submodules (`vendor/ARTEX` and `vendor/sashiko`):
 ```bash
 git clone --recurse-submodules https://github.com/blah-blah-cell/artex-nexus.git
 cd artex-nexus
 ```
 
-### One-command install
-Builds binaries, generates `.env`, and fetches and verifies the CVE database:
+### One-command install (Antigravity v1 + Local Sashiko)
 ```bash
-# Linux / macOS (native binaries + CVE DB)
-./scripts/install.sh --client claude    # antigravity | claude | cursor | zcode | freebuff | artex
+# Linux / macOS: build all 5 MCPs + local Sashiko + CVE DB + wire Antigravity v1
+./scripts/install.sh --with-sashiko --apply-antigravity
 
 # Windows PowerShell
-.\scripts\install.ps1 -Client claude
+.\scripts\install.ps1 -WithSashiko -ApplyAntigravity
 
-# Full Docker Compose stack (Postgres + ARTEX + 4 HTTP MCPs + Web Console)
+# Full Docker Compose stack (Postgres + ARTEX + 5 HTTP MCPs + Web Console)
 ./scripts/install.sh --mode docker      # or .\scripts\install.ps1 -Mode docker
 ```
 
 ### Common commands
 ```bash
-# Start / check / stop all 4 HTTP MCP servers + local web console (Linux / macOS)
+# Wire / refresh Antigravity v1 MCPs, global skills, and Sashiko LLM config (agy-cli default)
+./target/release/nexus-sync init-antigravity --write --global-skills --provider agy-cli
+
+# Sign in with authorized accounts (0600 local vault in data/auth/credentials.json)
+./target/release/nexus-sync auth syzbot-gcloud
+./target/release/nexus-sync auth sashiko-request-link --email you@domain.org
+./target/release/nexus-sync auth sashiko-verify --token "<emailed-link-or-token>"
+
+# Switch local Sashiko LLM provider anytime (agy-cli | gemini | claude | claude-cli | openai | openai-compatible | ollama)
+./target/release/nexus-sync sashiko configure --provider agy-cli --model gemini-4-argon
+
+# Start / check / stop all 5 HTTP MCP servers + local web console (Linux / macOS)
 ./scripts/start-mcps.sh start
 ./scripts/start-mcps.sh status
-
-# Run just the local web console (http://127.0.0.1:8088)
-./target/release/nexus-sync serve
-
-# Offline lockfile scan + SARIF 2.1.0 output
-./target/release/nexus-sync scan --path . --sarif sbom.sarif --fail-on high
-
-# Print stdio MCP config JSON for any supported client
-./target/release/nexus-sync init-mcp --client claude
 ```
 
 ## Found a bug with this?
@@ -119,4 +132,5 @@ If ARTEX-Nexus helped find a disclosed vulnerability or CVE, add it to [TROPHIES
 
 - ARTEX-Nexus code, MCP servers, templates, and skills: MIT ([LICENSE](LICENSE))
 - `vendor/ARTEX` (`BaaRai/ARTEX`): AGPL-3.0 ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md))
-- Upstream CVE/OSV/KEV/EPSS feeds keep their original licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md))
+- `vendor/sashiko` (`sashiko-dev/sashiko`): Apache-2.0, The Linux Foundation ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md))
+- Upstream CVE/OSV/KEV/EPSS/syzbot feeds keep their original licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md))

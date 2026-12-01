@@ -16,6 +16,8 @@ data/*.sqlite.tmp
 data/*.sqlite.building
 data/.cache/
 data/receipts/
+data/auth/
+data/sashiko/
 .run/
 .tmp/
 
@@ -23,6 +25,7 @@ data/receipts/
 .env
 .env.local
 config/artex.config.json
+config/sashiko.toml
 config/*.local.yaml
 config/*-lab.yaml
 mcp_client.py

@@ -1,4 +1,4 @@
-.PHONY: install build fetch doctor seed-kev serve scan mcp-config ui test lint up down
+.PHONY: install build build-sashiko antigravity fetch doctor seed-kev serve scan mcp-config ui test lint up down
 
 install:
 	./scripts/install.sh
@@ -9,6 +9,13 @@ build:
 	cd go && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/patch-diff-mcp ./cmd/patch-diff-mcp
 	cd go && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/scope-guard-mcp ./cmd/scope-guard-mcp
 	cd go && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/attack-surface-mcp ./cmd/attack-surface-mcp
+	cd go && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/kernel-intel-mcp ./cmd/kernel-intel-mcp
+
+build-sashiko:
+	./scripts/build-sashiko.sh
+
+antigravity: build
+	./target/release/nexus-sync init-antigravity --write --global-skills --provider agy-cli
 
 fetch:
 	./target/release/nexus-sync fetch
@@ -26,7 +33,7 @@ scan:
 	./target/release/nexus-sync scan --path .
 
 mcp-config:
-	./target/release/nexus-sync init-mcp --client claude
+	./target/release/nexus-sync init-mcp --client antigravity
 
 ui:
 	./scripts/build-artex-ui.sh

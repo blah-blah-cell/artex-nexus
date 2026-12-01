@@ -29,6 +29,8 @@ services:
         condition: service_healthy
       attack-surface-mcp:
         condition: service_healthy
+      kernel-intel-mcp:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${ARTEX_PORT:-8787}:8787"
     environment:
@@ -121,13 +123,43 @@ services:
     volumes:
       - ./workspace:/workspace:ro
 
+  kernel-intel-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    restart: unless-stopped
+    command: ["kernel-intel-mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "8905", "--config-dir", "/config", "--auth-dir", "/state/auth", "--workspace-dir", "/workspace", "--repo-root", "/app"]
+    environment:
+      SYZBOT_BEARER_TOKEN: ${SYZBOT_BEARER_TOKEN:-}
+      SYZBOT_COOKIE: ${SYZBOT_COOKIE:-}
+      SASHIKO_API_TOKEN: ${SASHIKO_API_TOKEN:-}
+      SASHIKO_LOCAL_URL: ${SASHIKO_LOCAL_URL:-http://127.0.0.1:8080}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ARTEX_LLM_BASE_URL: ${ARTEX_LLM_BASE_URL:-}
+      ARTEX_LLM_MODEL: ${ARTEX_LLM_MODEL:-}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?Set MCP_AUTH_TOKEN in .env}
+      HEALTH_PORT: "8905"
+      HEALTH_PATH: "/health"
+    ports:
+      - "127.0.0.1:8905:8905"
+    volumes:
+      - ./config:/config
+      - scope_state:/state
+      - ./workspace:/workspace:ro
+
   nexus-console:
     build:
       context: .
       dockerfile: Dockerfile.mcp
     restart: unless-stopped
-    command: ["nexus-sync", "serve", "--host", "0.0.0.0", "--port", "8088", "--db", "/data/cve_kb_med_plus.sqlite", "--receipts-dir", "/state/receipts", "--knowledge-dir", "/opt/artex-nexus-knowledge"]
+    command: ["nexus-sync", "serve", "--host", "0.0.0.0", "--port", "8088", "--db", "/data/cve_kb_med_plus.sqlite", "--receipts-dir", "/state/receipts", "--knowledge-dir", "/opt/artex-nexus-knowledge", "--config-dir", "/config", "--auth-dir", "/state/auth", "--sashiko-state-dir", "/state/sashiko"]
     environment:
+      SYZBOT_BEARER_TOKEN: ${SYZBOT_BEARER_TOKEN:-}
+      SYZBOT_COOKIE: ${SYZBOT_COOKIE:-}
+      SASHIKO_API_TOKEN: ${SASHIKO_API_TOKEN:-}
+      SASHIKO_LOCAL_URL: ${SASHIKO_LOCAL_URL:-http://127.0.0.1:8080}
       NEXUS_CORS_ORIGINS: ${NEXUS_CORS_ORIGINS:-http://127.0.0.1:8787,http://localhost:8787}
       HEALTH_PORT: "8088"
       HEALTH_PATH: "/api/stats"
@@ -135,7 +167,8 @@ services:
       - "127.0.0.1:8088:8088"
     volumes:
       - ./data:/data:ro
-      - scope_state:/state:ro
+      - ./config:/config
+      - scope_state:/state
       - ./knowledge:/opt/artex-nexus-knowledge:ro
 
 volumes:

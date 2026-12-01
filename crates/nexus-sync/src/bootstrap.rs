@@ -4,8 +4,10 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::Duration;
 
-pub const CONTEXT_MARKER: &str = "<!-- ARTEX-NEXUS-CONTEXT-V2 -->";
-pub const CONTEXT_END_MARKER: &str = "<!-- /ARTEX-NEXUS-CONTEXT-V2 -->";
+pub const CONTEXT_MARKER: &str = "<!-- ARTEX-NEXUS-CONTEXT-V3 -->";
+pub const CONTEXT_END_MARKER: &str = "<!-- /ARTEX-NEXUS-CONTEXT-V3 -->";
+const LEGACY_V2_MARKER: &str = "<!-- ARTEX-NEXUS-CONTEXT-V2 -->";
+const LEGACY_V2_END_MARKER: &str = "<!-- /ARTEX-NEXUS-CONTEXT-V2 -->";
 const LEGACY_MARKER: &str = "<!-- ARTEX-NEXUS-CONTEXT-V1 -->";
 
 #[derive(Debug, Clone)]
@@ -62,6 +64,10 @@ fn mcp_endpoints(cfg: &BootstrapConfig) -> Vec<(&'static str, String)> {
                 "attack-surface-mcp",
                 "http://attack-surface-mcp:8904/mcp".to_string(),
             ),
+            (
+                "kernel-intel-mcp",
+                "http://kernel-intel-mcp:8905/mcp".to_string(),
+            ),
         ]
     } else {
         let h = cfg.mcp_host.trim();
@@ -70,6 +76,7 @@ fn mcp_endpoints(cfg: &BootstrapConfig) -> Vec<(&'static str, String)> {
             ("patch-diff-mcp", format!("http://{h}:8902/mcp")),
             ("scope-guard-mcp", format!("http://{h}:8903/mcp")),
             ("attack-surface-mcp", format!("http://{h}:8904/mcp")),
+            ("kernel-intel-mcp", format!("http://{h}:8905/mcp")),
         ]
     }
 }
@@ -78,7 +85,7 @@ pub fn build_role_context(role: &str, cfg: &BootstrapConfig) -> Option<String> {
     let common = format!(
         r#"{CONTEXT_MARKER}
 ## ARTEX-Nexus Platform Context, MCP Servers & Knowledge Base
-You operate inside **ARTEX-Nexus** with four compiled Streamable HTTP MCP servers attached as deferred tools. ARTEX withholds MCP schemas until queried, so **explicitly call `SearchExtraTools` and `ExecuteExtraTool`** instead of guessing in raw shell:
+You operate inside **ARTEX-Nexus** with five compiled Streamable HTTP MCP servers attached as deferred tools. ARTEX withholds MCP schemas until queried, so **explicitly call `SearchExtraTools` and `ExecuteExtraTool`** instead of guessing in raw shell:
 
 1. **`cve-intel-mcp`** (offline SQLite dual-FTS5 KB of Medium+ CVEs, CISA KEVs, GHSA/OSV writeups, and OSV SemVer ranges; call `get_kb_stats` for live counts):
    - Tools: `search_cves`, `search_writeups`, `get_cve_details`, `match_product_cves`, `check_package_version`, `scan_dependencies`, `list_cwe_writeups`, `whats_new`, `get_kb_stats`.
@@ -92,9 +99,14 @@ You operate inside **ARTEX-Nexus** with four compiled Streamable HTTP MCP server
 4. **`attack-surface-mcp`** (offline API, SPA JS bundle, source sink, JWT & header analyzers):
    - Tools: `audit_openapi_spec`, `scan_source_sinks`, `inspect_jwt_and_headers`, `extract_js_endpoints`.
    - Call `extract_js_endpoints` on downloaded JS/HTML/Next.js chunks instead of writing repetitive grep scripts in Bash.
+5. **`kernel-intel-mcp`** (live syzbot + sashiko.dev intel, authorized account sign-in, and integrated local Sashiko review/scan engine):
+   - Syzbot tools: `syzbot_list_bugs`, `syzbot_get_bug`, `syzbot_fetch_artifact`, `syzbot_auth` (Google OAuth2 via `gcloud auth print-access-token`, bearer token, or AppEngine `SACSID` cookie).
+   - Sashiko.dev tools: `sashiko_list_patchsets`, `sashiko_get_review`, `sashiko_list_bugs`, `sashiko_get_bug`, `sashiko_auth` (maintainer/ACL email magic link `request_link` -> `verify_link` -> `mint_api_token`, refresh, or `SASHIKO_API_TOKEN`).
+   - Integrated local Sashiko tools: `sashiko_local_status`, `sashiko_configure_llm` (`agy-cli`, `gemini`, `claude`, `claude-cli`, `openai`, `openai-compatible`, `ollama`), `sashiko_local_review`, `sashiko_local_scan`, `sashiko_local_submit`.
+   - Use whenever auditing Linux kernel, QEMU, GCC, Zephyr, LLVM, or systems code, triaging syzbot crash reports/reproducers, or reviewing upstream patchsets.
 
 ### Local Playbooks, Templates & Offline DB
-- Playbooks: `{knowledge_dir}/playbooks/cwe-top-patterns.md`, `{knowledge_dir}/playbooks/web-and-api-audit.md`
+- Playbooks: `{knowledge_dir}/playbooks/cwe-top-patterns.md`, `{knowledge_dir}/playbooks/web-and-api-audit.md`, `{knowledge_dir}/playbooks/kernel-syzbot-sashiko.md`
 - Disclosure template: `{knowledge_dir}/templates/cve-disclosure-template.md`
 - Offline CVE DB: `{data_dir}/cve_kb_med_plus.sqlite` (CLI: `nexus-sync`)"#,
         config_dir = cfg.config_dir,
@@ -106,9 +118,10 @@ You operate inside **ARTEX-Nexus** with four compiled Streamable HTTP MCP server
         "planner" => format!(
             r#"
 ### ARTEX-Nexus Planning & Parallel Fan-Out Rules
-- **Parallel saturation (CRITICAL):** Whenever multiple independent untested subdomains, endpoints, JS bundles, OpenAPI specs, or vulnerability hypotheses exist and concurrent workers are available, **emit 2-3 non-overlapping intents in the same planning round** so all parallel workers run simultaneously instead of idling behind a single intent.
+- **Parallel saturation (CRITICAL):** Whenever multiple independent untested subdomains, endpoints, JS bundles, OpenAPI specs, syzbot bugs, sashiko.dev patchsets, or vulnerability hypotheses exist and concurrent workers are available, **emit 2-3 non-overlapping intents in the same planning round** so all parallel workers run simultaneously instead of idling behind a single intent.
 - Verify unfamiliar hosts via `scope-guard-mcp` (`check_target_in_scope`) before issuing active probing intents.
 - Whenever a worker discovers a JS bundle, OpenAPI spec, GraphQL endpoint, JWT, or software version, emit focused intents using `attack-surface-mcp` (`extract_js_endpoints`, `audit_openapi_spec`, `inspect_jwt_and_headers`), `cve-intel-mcp` (`check_package_version`, `match_product_cves`), and the `smart-api-fuzzing` skill (`schemathesis` / `cats` rate-limited through `{proxy_url}`).
+- For kernel or systems-software targets, emit parallel intents using `kernel-intel-mcp` (`syzbot_list_bugs`, `sashiko_list_patchsets`, `sashiko_list_bugs`, `sashiko_local_review`, `sashiko_local_scan`) paired with the `syzbot-crash-triage`, `sashiko-patch-review`, and `kernel-vuln-research` skills.
 - Remind workers to send HTTP verification requests through ARTEX's capture proxy (`{proxy_url}`) so every finding has bound proof traffic."#,
             proxy_url = cfg.proxy_url,
         ),
@@ -116,26 +129,27 @@ You operate inside **ARTEX-Nexus** with four compiled Streamable HTTP MCP server
             r#"
 ### ARTEX-Nexus Execution, Toolchain & Proof-Traffic Rules
 - **SPA / JS Efficiency:** When inspecting web apps or downloaded JS chunks, save chunks locally and call `mcp__attack-surface-mcp__extract_js_endpoints` + `mcp__attack-surface-mcp__scan_source_sinks` first, then check discovered library versions with `mcp__cve-intel-mcp__check_package_version` (`ecosystem`, `package_name`, `version`).
+- **Kernel / Syzbot / Sashiko Research:** Use `mcp__kernel-intel-mcp__syzbot_list_bugs` + `syzbot_get_bug` + `syzbot_fetch_artifact` to inspect live crash reports/reproducers, `sashiko_list_patchsets` + `sashiko_get_review` + `sashiko_list_bugs` to cross-check upstream reviews, and `sashiko_local_review` / `sashiko_local_scan` to run integrated multi-stage local code audits. If an authorized resource returns HTTP 401/403 or login redirect, check `syzbot_auth(action='status')` or `sashiko_auth(action='status')` and ask the operator to sign in.
 - **Smart API Fuzzing:** When an OpenAPI/Swagger spec, GraphQL endpoint, or synthesized REST schema is available, load the `smart-api-fuzzing` skill and use upstream **`schemathesis`** (property-based + stateful + GraphQL with shrinking) or **`cats`** (100+ negative/boundary/auth/mass-assignment OpenAPI fuzzers) routed through `{proxy_url}` with strict rate-limiting (`--rate-limit` / `--maxRequestsPerMinute`), then verify real security anomalies deterministically.
-- **CLI Toolchain:** Prefer **`rustscan`** over `nmap` when port scanning is in-scope and allowed by program rules. **Never** run unthrottled scans against rate-limited VDPs (`ARTEX_NOISE_PROFILE=quiet`). Available tools: `schemathesis`, `cats`, `rustscan`, `katana`, `dalfox`, `nuclei`, `httpx`, `subfinder`, `ffuf`, `sqlmap`, `nexus-sync`.
+- **CLI Toolchain:** Prefer **`rustscan`** over `nmap` when port scanning is in-scope and allowed by program rules. **Never** run unthrottled scans against rate-limited VDPs (`ARTEX_NOISE_PROFILE=quiet`). Available tools: `schemathesis`, `cats`, `rustscan`, `katana`, `dalfox`, `nuclei`, `httpx`, `subfinder`, `ffuf`, `sqlmap`, `nexus-sync`, `sashiko`.
 - **Mandatory Proof-Traffic Capture & Binding:** Route HTTP verification probes in `Bash` (`curl` / Python) through ARTEX's local capture proxy (`-x {proxy_url} -k` or `HTTPS_PROXY={proxy_url}`) so required VDP headers are auto-injected AND raw HTTP exchanges are captured. Before calling `report_finding`, run `traffic_search` to get the exact real `traffic_id`s for your proof request(s) and pass them in `traffic_refs` (with `role: "proof"`) AND cite them in `evidence` so findings verify cleanly (`evidence_version >= 1`)."#,
             proxy_url = cfg.proxy_url,
         ),
         "mainagent" | "auto" => format!(
             r#"
 ### ARTEX-Nexus Manager & Operations Directives
-- You are the operator-facing Manager/Ops interface for **ARTEX-Nexus**. You have full visibility into all 4 MCP servers (`cve-intel-mcp`, `patch-diff-mcp`, `scope-guard-mcp`, `attack-surface-mcp`) and all 8 ARTEX-Nexus skills (including `smart-api-fuzzing` with `schemathesis` and `cats`).
-- When asked about CVEs, package versions, scope allowlists, or evidence receipts, query the MCP tools directly via `SearchExtraTools` + `ExecuteExtraTool` rather than guessing.
+- You are the operator-facing Manager/Ops interface for **ARTEX-Nexus**. You have full visibility into all 5 MCP servers (`cve-intel-mcp`, `patch-diff-mcp`, `scope-guard-mcp`, `attack-surface-mcp`, `kernel-intel-mcp`) and all 12 ARTEX-Nexus skills (including `syzbot-crash-triage`, `sashiko-patch-review`, `kernel-vuln-research`, `antigravity-nexus-ops`, and `smart-api-fuzzing`).
+- When asked about CVEs, package versions, scope allowlists, evidence receipts, live syzbot crashes, sashiko.dev reviews/bugs, or local Sashiko LLM config, query the MCP tools directly via `SearchExtraTools` + `ExecuteExtraTool` rather than guessing.
 - When steering active tasks, remind the planner to fan out parallel intents across all workers and verify proof traffic is captured through `{proxy_url}`."#,
             proxy_url = cfg.proxy_url,
         ),
         "reporter" => format!(
             r#"
 ### ARTEX-Nexus Reporting, Traffic Binding & Receipt Rules
-- Structure reports concisely following `{knowledge_dir}/templates/cve-disclosure-template.md` (Executive Summary, Affected Asset, Deterministic Reproduction with exact captured HTTP traffic, Impact, CWE/CVSS, Defensive Remediation).
+- Structure reports concisely following `{knowledge_dir}/templates/cve-disclosure-template.md` (Executive Summary, Affected Asset, Deterministic Reproduction with exact captured HTTP traffic or verified kernel repro/patch evidence, Impact, CWE/CVSS, Defensive Remediation).
 - **Bind Proof Traffic First:** Call `get_finding_traffic` for the standalone `finding_id`. If no proof traffic is bound yet, call `traffic_search` + `traffic_get` to locate the real captured proof request/response, call `bind_finding_traffic(finding_id, traffic_refs)` (with `role: "proof"`), then re-call `get_finding_traffic` to read the updated `evidence_version` and verbatim response body lines.
 - Pass that exact `evidence_version`, honest `poe_level` (0-4), and verbatim `evidence_quotes` copied from `get_finding_traffic` to `update_finding_report` (whose `finding_id` takes `finding_node_id`).
-- Enrich CWE/CVE references via `cve-intel-mcp` when applicable, optionally record a hash-chained receipt via `scope-guard-mcp` (`record_evidence_receipt`), and finish in <= 12 tool calls."#,
+- Enrich CWE/CVE references via `cve-intel-mcp` and kernel/syzbot/sashiko references via `kernel-intel-mcp` when applicable, optionally record a hash-chained receipt via `scope-guard-mcp` (`record_evidence_receipt`), and finish in <= 12 tool calls."#,
             knowledge_dir = cfg.knowledge_dir,
         ),
         _ => return None,
@@ -148,6 +162,7 @@ pub fn merge_prompt(existing: &str, nexus_block: &str) -> String {
     let block = nexus_block.trim();
     let start_opt = existing
         .find(CONTEXT_MARKER)
+        .or_else(|| existing.find(LEGACY_V2_MARKER))
         .or_else(|| existing.find(LEGACY_MARKER));
 
     if let Some(start) = start_opt {
@@ -156,6 +171,10 @@ pub fn merge_prompt(existing: &str, nexus_block: &str) -> String {
         let suffix = tail
             .find(CONTEXT_END_MARKER)
             .map(|end_rel| tail[end_rel + CONTEXT_END_MARKER.len()..].trim())
+            .or_else(|| {
+                tail.find(LEGACY_V2_END_MARKER)
+                    .map(|end_rel| tail[end_rel + LEGACY_V2_END_MARKER.len()..].trim())
+            })
             .unwrap_or("");
         let mut parts: Vec<&str> = Vec::with_capacity(3);
         if !prefix.is_empty() {
@@ -207,16 +226,24 @@ fn api_call(
 
 pub fn cmd_bootstrap(cfg: &BootstrapConfig) -> Result<Value> {
     let all_skills = vec![
+        "antigravity-nexus-ops",
         "attack-surface-auditing",
         "cve-variant-analysis",
         "defensive-remediation",
         "evidence-based-triage",
+        "kernel-vuln-research",
         "patch-diff-auditing",
+        "sashiko-patch-review",
         "scope-disciplined-recon",
         "smart-api-fuzzing",
         "spa-js-endpoint-hunting",
+        "syzbot-crash-triage",
     ];
-    let reporter_skills = vec!["evidence-based-triage", "defensive-remediation"];
+    let reporter_skills = vec![
+        "evidence-based-triage",
+        "defensive-remediation",
+        "syzbot-crash-triage",
+    ];
     let endpoints = mcp_endpoints(cfg);
 
     if cfg.dry_run {

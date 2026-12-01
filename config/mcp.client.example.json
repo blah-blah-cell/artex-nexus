@@ -15,12 +15,17 @@
     "attack-surface-mcp": {
       "command": "./go/bin/attack-surface-mcp",
       "args": ["--transport", "stdio"]
+    },
+    "kernel-intel-mcp": {
+      "command": "./go/bin/kernel-intel-mcp",
+      "args": ["--transport", "stdio", "--config-dir", "config", "--auth-dir", "data/auth", "--workspace-dir", "workspace", "--repo-root", "."]
     }
   },
   "artexHttpServers": {
     "cve-intel-mcp": "http://cve-intel-mcp:8901/mcp",
     "patch-diff-mcp": "http://patch-diff-mcp:8902/mcp",
     "scope-guard-mcp": "http://scope-guard-mcp:8903/mcp",
-    "attack-surface-mcp": "http://attack-surface-mcp:8904/mcp"
+    "attack-surface-mcp": "http://attack-surface-mcp:8904/mcp",
+    "kernel-intel-mcp": "http://kernel-intel-mcp:8905/mcp"
   }
 }

@@ -1,3 +1,6 @@
 [submodule "vendor/ARTEX"]
 	path = vendor/ARTEX
 	url = https://github.com/BaaRai/ARTEX.git
+[submodule "vendor/sashiko"]
+	path = vendor/sashiko
+	url = https://github.com/sashiko-dev/sashiko.git

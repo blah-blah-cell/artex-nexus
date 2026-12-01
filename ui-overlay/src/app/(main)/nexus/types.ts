@@ -72,7 +72,43 @@ export interface PlaybookItem {
   preview: string;
 }
 
-export const NEXUS_TABS = ["overview", "cve", "semver", "ledger", "presets"] as const;
+export interface KernelStatus {
+  syzbot?: {
+    signed_in?: boolean;
+    method?: string;
+    account_email?: string;
+    source?: string;
+  };
+  sashiko_remote?: {
+    signed_in?: boolean;
+    method?: string;
+    account_email?: string;
+    host?: string;
+  };
+  sashiko_local?: {
+    sashiko_binary_found?: boolean;
+    active_provider?: string;
+    active_model?: string;
+    agy_cli_available?: boolean;
+  };
+}
+
+export interface SyzbotBugSummary {
+  title: string;
+  link?: string;
+  url?: string;
+}
+
+export interface SashikoItem {
+  id?: number;
+  bugid?: string;
+  subject?: string;
+  title?: string;
+  status?: string;
+  severity?: string;
+}
+
+export const NEXUS_TABS = ["overview", "cve", "semver", "kernel", "ledger", "presets"] as const;
 export type NexusTab = (typeof NEXUS_TABS)[number];
 
 export function isNexusTab(val: string | null): val is NexusTab {
