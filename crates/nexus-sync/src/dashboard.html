@@ -195,6 +195,10 @@
         <div class="card" style="background:#0d121c;">
           <div class="section-title" style="margin-top:0;">Authorized Account Sign-In (0600 Local Vault)</div>
           <div class="controls" style="margin-bottom:8px;">
+            <input id="consoleTokInput" type="password" placeholder="Console bearer token (if MCP_AUTH_TOKEN set)" />
+            <button type="button" id="consoleTokSaveBtn">Set Session Token</button>
+          </div>
+          <div class="controls" style="margin-bottom:8px;">
             <button type="button" id="syzGcloudBtn">Syzbot: Sign in via gcloud</button>
             <input id="syzTokenInput" type="password" placeholder="Syzbot OAuth2 bearer or SACSID cookie" />
             <select id="syzAuthKind">
@@ -259,8 +263,14 @@
       }
     }
 
+    function consoleAuthHeaders() {
+      const tok = (window.sessionStorage.getItem("nexus_console_token") || "").trim();
+      return tok ? { "Authorization": "Bearer " + tok } : {};
+    }
+
     async function fetchJson(url) {
-      const res = await fetch(url);
+      const headers = String(url).startsWith("/api/kernel/") ? consoleAuthHeaders() : {};
+      const res = await fetch(url, { headers });
       if (!res.ok) throw new Error("HTTP " + res.status);
       return await res.json();
     }
@@ -478,12 +488,25 @@
     async function postJson(url, payload) {
       const res = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: Object.assign({ "Content-Type": "application/json" }, consoleAuthHeaders()),
         body: JSON.stringify(payload || {})
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
       return data;
+    }
+
+    const consoleTokBtn = document.getElementById("consoleTokSaveBtn");
+    if (consoleTokBtn) {
+      consoleTokBtn.addEventListener("click", () => {
+        const inp = document.getElementById("consoleTokInput");
+        const val = (inp.value || "").trim();
+        if (val) window.sessionStorage.setItem("nexus_console_token", val);
+        else window.sessionStorage.removeItem("nexus_console_token");
+        inp.value = "";
+        document.getElementById("kernelAuthMsg").textContent = val ? "Session console bearer token set." : "Session console bearer token cleared.";
+        loadKernelStatus();
+      });
     }
 
     async function loadKernelStatus() {

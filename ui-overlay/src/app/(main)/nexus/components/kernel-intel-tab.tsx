@@ -39,10 +39,19 @@ export function KernelIntelTab({ nexusUrl }: KernelIntelTabProps) {
   const [llmProvider, setLlmProvider] = React.useState("agy-cli");
   const [llmModel, setLlmModel] = React.useState("gemini-4-argon");
   const [llmBaseUrl, setLlmBaseUrl] = React.useState("");
+  const [consoleToken, setConsoleToken] = React.useState(() => {
+    if (typeof window === "undefined") return "";
+    return window.sessionStorage.getItem("nexus_console_token") || "";
+  });
+
+  const authHeaders = React.useCallback((): Record<string, string> => {
+    const tok = consoleToken.trim();
+    return tok ? { Authorization: `Bearer ${tok}` } : {};
+  }, [consoleToken]);
 
   const loadStatus = React.useCallback(async () => {
     try {
-      const res = await fetch(`${cleanUrl}/api/kernel/status`);
+      const res = await fetch(`${cleanUrl}/api/kernel/status`, { headers: authHeaders() });
       if (!res.ok) return;
       const data = (await res.json()) as KernelStatus;
       setStatus(data);
@@ -51,7 +60,7 @@ export function KernelIntelTab({ nexusUrl }: KernelIntelTabProps) {
     } catch {
       // console offline
     }
-  }, [cleanUrl]);
+  }, [cleanUrl, authHeaders]);
 
   React.useEffect(() => {
     void loadStatus();
@@ -60,7 +69,7 @@ export function KernelIntelTab({ nexusUrl }: KernelIntelTabProps) {
   async function postJson(path: string, body: Record<string, unknown>) {
     const res = await fetch(`${cleanUrl}${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
@@ -81,7 +90,7 @@ export function KernelIntelTab({ nexusUrl }: KernelIntelTabProps) {
         q: syzQuery.trim(),
         limit: "25",
       });
-      const res = await fetch(`${cleanUrl}/api/kernel/syzbot/bugs?${qs.toString()}`);
+      const res = await fetch(`${cleanUrl}/api/kernel/syzbot/bugs?${qs.toString()}`, { headers: authHeaders() });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       const list = Array.isArray(data.bugs) ? (data.bugs as SyzbotBugSummary[]) : [];
@@ -105,7 +114,7 @@ export function KernelIntelTab({ nexusUrl }: KernelIntelTabProps) {
         per_page: "25",
       });
       const ep = sashikoFeed === "bugs" ? "/api/kernel/sashiko/bugs" : "/api/kernel/sashiko/patchsets";
-      const res = await fetch(`${cleanUrl}${ep}?${qs.toString()}`);
+      const res = await fetch(`${cleanUrl}${ep}?${qs.toString()}`, { headers: authHeaders() });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       const items = Array.isArray(data.data?.items) ? (data.data.items as SashikoItem[]) : [];
@@ -155,6 +164,25 @@ export function KernelIntelTab({ nexusUrl }: KernelIntelTabProps) {
             ? `${status.sashiko_local.active_provider || "configured"} (${status.sashiko_local.active_model || "default"})`
             : "Not built (run ./scripts/build-sashiko.sh)"}
         </Badge>
+        <div className="ml-auto flex items-center gap-2">
+          <Input
+            type="password"
+            value={consoleToken}
+            onChange={(e) => {
+              const v = e.target.value;
+              setConsoleToken(v);
+              if (typeof window !== "undefined") {
+                if (v.trim()) window.sessionStorage.setItem("nexus_console_token", v);
+                else window.sessionStorage.removeItem("nexus_console_token");
+              }
+            }}
+            placeholder="Console token (if MCP_AUTH_TOKEN set)"
+            className="h-8 w-60 text-xs"
+          />
+          <Button type="button" size="sm" variant="outline" onClick={() => void loadStatus()}>
+            Refresh
+          </Button>
+        </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">

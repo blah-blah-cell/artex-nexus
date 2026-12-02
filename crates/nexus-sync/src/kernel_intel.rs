@@ -124,6 +124,52 @@ fn write_atomic_0600(dir: &Path, target: &Path, contents: &[u8]) -> Result<()> {
     Ok(())
 }
 
+struct VaultLockGuard(PathBuf);
+
+impl Drop for VaultLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn acquire_vault_lock(dir: &Path) -> Result<VaultLockGuard> {
+    use std::io::Write;
+    let lock_path = dir.join(".credentials.lock");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&lock_path) {
+            Ok(mut f) => {
+                let _ = writeln!(f, "{}", std::process::id());
+                return Ok(VaultLockGuard(lock_path));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if let Ok(meta) = fs::metadata(&lock_path)
+                    && let Ok(modified) = meta.modified()
+                    && modified.elapsed().unwrap_or_default() > std::time::Duration::from_secs(30)
+                {
+                    let _ = fs::remove_file(&lock_path);
+                    continue;
+                }
+                if std::time::Instant::now() >= deadline {
+                    bail!(
+                        "timed out waiting for auth vault lock {}",
+                        lock_path.display()
+                    );
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
 pub fn save_vault(auth_dir: &Path, data: &AuthVaultData) -> Result<()> {
     fs::create_dir_all(auth_dir)?;
     #[cfg(unix)]
@@ -131,6 +177,7 @@ pub fn save_vault(auth_dir: &Path, data: &AuthVaultData) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(auth_dir, fs::Permissions::from_mode(0o700))?;
     }
+    let _lock = acquire_vault_lock(auth_dir)?;
     let path = vault_path(auth_dir);
     let body = serde_json::to_string_pretty(data)?;
     write_atomic_0600(auth_dir, &path, body.as_bytes())

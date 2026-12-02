@@ -84,6 +84,33 @@ func (v *AuthVault) loadLocked() (*AuthVaultData, error) {
 	return data, nil
 }
 
+func acquireVaultLock(dir string) (func(), error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	lockPath := filepath.Join(dir, ".credentials.lock")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+			_ = f.Close()
+			return func() { _ = os.Remove(lockPath) }, nil
+		}
+		if !os.IsExist(err) {
+			return nil, err
+		}
+		if info, serr := os.Stat(lockPath); serr == nil && time.Since(info.ModTime()) > 30*time.Second {
+			_ = os.Remove(lockPath)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("timed out waiting for auth vault lock %s", lockPath)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 func (v *AuthVault) saveLocked(data *AuthVaultData) error {
 	if err := os.MkdirAll(v.dir, 0o700); err != nil {
 		return err
@@ -91,6 +118,11 @@ func (v *AuthVault) saveLocked(data *AuthVaultData) error {
 	if err := os.Chmod(v.dir, 0o700); err != nil {
 		return err
 	}
+	unlock, err := acquireVaultLock(v.dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	data.Version = 1
 	b, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
