@@ -20,7 +20,7 @@ jobs:
             goos: linux
             goarch: amd64
             ext: ""
-          - os: macos-latest
+          - os: macos-15
             target: macos-arm64
             goos: darwin
             goarch: arm64
