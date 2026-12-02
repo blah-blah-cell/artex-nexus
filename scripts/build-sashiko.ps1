@@ -26,6 +26,20 @@ try {
     $manifest = Join-Path $RepoRoot "vendor\sashiko\Cargo.toml"
     $targetDir = Join-Path $RepoRoot "target\sashiko-build"
 
+    $SashikoPatched = $false
+    $PatchDir = Join-Path $RepoRoot "patches\sashiko"
+    if (Test-Path $PatchDir) {
+        $patchFiles = Get-ChildItem -Path $PatchDir -Filter "*.patch" | Sort-Object Name
+        foreach ($pf in $patchFiles) {
+            Write-Host "[*] Applying Sashiko hardening patch: $($pf.Name)"
+            git -C (Join-Path $RepoRoot "vendor\sashiko") apply --check $pf.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Failed checking patch $($pf.Name)" }
+            git -C (Join-Path $RepoRoot "vendor\sashiko") apply $pf.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Failed applying patch $($pf.Name)" }
+            $SashikoPatched = $true
+        }
+    }
+
     Write-Host "[*] Building integrated Sashiko ($Mode mode) from vendor/sashiko..."
     if ($Mode -eq "daemon") {
         cargo build --release --manifest-path $manifest --target-dir $targetDir --bins
@@ -67,5 +81,9 @@ try {
 
     Write-Host "[+] Integrated Sashiko ready at: target\release\sashiko.exe"
 } finally {
+    if ($SashikoPatched) {
+        git -C (Join-Path $RepoRoot "vendor\sashiko") checkout -- . 2>$null | Out-Null
+        git -C (Join-Path $RepoRoot "vendor\sashiko") clean -fd 2>$null | Out-Null
+    }
     Pop-Location
 }

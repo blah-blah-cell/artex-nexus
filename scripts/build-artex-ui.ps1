@@ -24,12 +24,39 @@ $savedEnv = @{
 }
 $savedLoc = Get-Location
 
-Write-Host "[*] Applying ARTEX-Nexus UI overlay into vendor/ARTEX/web/src..."
+Write-Host "[*] Applying ARTEX-Nexus UI overlay and security patches into vendor/ARTEX..."
 try {
+    $PatchDir = Join-Path $RepoRoot "patches\artex"
+    if (Test-Path $PatchDir) {
+        $patchFiles = Get-ChildItem -Path $PatchDir -Filter "*.patch" | Sort-Object Name
+        foreach ($pf in $patchFiles) {
+            Write-Host "[*] Applying ARTEX patch: $($pf.Name)"
+            git -C $ArtexDir apply --check $pf.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Failed checking patch $($pf.Name)" }
+            git -C $ArtexDir apply $pf.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Failed applying patch $($pf.Name)" }
+        }
+    }
+
     Copy-Item -Recurse -Force (Join-Path $OverlaySrc "*") (Join-Path $WebDir "src")
 
     Set-Location $WebDir
-    if (-not (Test-Path "node_modules")) {
+    $OverridesFile = Join-Path $RepoRoot "patches\artex\npm-security-overrides.json"
+    if (Test-Path $OverridesFile) {
+        Write-Host "[*] Applying npm security overrides from patches/artex/npm-security-overrides.json..."
+        $pkgPath = Join-Path $WebDir "package.json"
+        $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
+        $ov = Get-Content $OverridesFile -Raw | ConvertFrom-Json
+        if (-not $pkg.PSObject.Properties["overrides"]) {
+            $pkg | Add-Member -MemberType NoteProperty -Name "overrides" -Value ([pscustomobject]@{})
+        }
+        foreach ($prop in $ov.PSObject.Properties) {
+            $pkg.overrides | Add-Member -MemberType NoteProperty -Name $prop.Name -Value $prop.Value -Force
+        }
+        $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path $pkgPath -Encoding UTF8
+        npm install --ignore-scripts --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw "npm install with security overrides failed" }
+    } elseif (-not (Test-Path "node_modules")) {
         npm ci --ignore-scripts
     }
     $env:NEXT_EXPORT = "1"
@@ -64,7 +91,7 @@ finally {
     Write-Host "[*] Restoring clean vendor/ARTEX git submodule working tree..."
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    git -C $ArtexDir checkout -- web/src/config/app-config.ts web/src/navigation/sidebar/sidebar-items.ts 2>$null | Out-Null
+    git -C $ArtexDir checkout -- . 2>$null | Out-Null
     $NexusPageDir = Join-Path $WebDir "src\app\(main)\nexus"
     if (Test-Path $NexusPageDir) { Remove-Item -Recurse -Force $NexusPageDir }
     if (Test-Path $DistDir) { Remove-Item -Recurse -Force $DistDir }

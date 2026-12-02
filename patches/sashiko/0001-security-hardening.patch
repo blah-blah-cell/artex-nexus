@@ -1,0 +1,542 @@
+diff --git a/src/db/preexisting_disclosures.rs b/src/db/preexisting_disclosures.rs
+index 68b6007..22227d3 100644
+--- a/src/db/preexisting_disclosures.rs
++++ b/src/db/preexisting_disclosures.rs
+@@ -471,6 +471,7 @@ impl Database {
+                    FROM bugs
+                   WHERE lifecycle_status = 'open'
+                     AND duplicate_of_id IS NULL
++                    AND (security_class IS NULL OR lower(security_class) != 'security_sensitive')
+                     AND EXISTS (
+                         SELECT 1 FROM bug_enrichments e
+                          WHERE e.bug_id = bugs.id
+diff --git a/src/fetcher.rs b/src/fetcher.rs
+index 9b93b50..2fab1e3 100644
+--- a/src/fetcher.rs
++++ b/src/fetcher.rs
+@@ -922,7 +922,7 @@ impl FetchAgent {
+             );
+             let output = crate::git_cmd::in_dir_async(&self.repo_path)
+                 .args(["-c", "safe.bareRepository=all"])
+-                .args(["remote", "add", name, &authenticated_url])
++                .args(["remote", "add", "--", name, &authenticated_url])
+                 .output()
+                 .await?;
+ 
+@@ -950,6 +950,14 @@ impl FetchAgent {
+                 GIT_FETCH_TIMEOUT,
+                 crate::git_cmd::in_dir_async(&self.repo_path)
+                     .args(crate::git_ops::GIT_PROTOCOL_RESTRICTIONS)
++                    .args([
++                        "-c",
++                        "protocol.file.allow=never",
++                        "-c",
++                        "protocol.ssh.allow=never",
++                        "-c",
++                        "http.followRedirects=false",
++                    ])
+                     .arg("fetch")
+                     .args(args)
+                     .output(),
+diff --git a/src/forge.rs b/src/forge.rs
+index dc1adc6..d2b8f21 100644
+--- a/src/forge.rs
++++ b/src/forge.rs
+@@ -41,39 +41,62 @@ pub fn is_valid_repo_url(url: &str) -> bool {
+ /// This is a best-effort blocklist, not a complete SSRF mitigation. DNS
+ /// rebinding can bypass host-based checks. The primary access control
+ /// is webhook signature verification.
++fn is_blocked_ip_addr(ip: std::net::IpAddr) -> bool {
++    match ip {
++        std::net::IpAddr::V4(v4) => {
++            v4.is_private()
++                || v4.is_loopback()
++                || v4.is_link_local()
++                || v4.is_broadcast()
++                || v4.is_unspecified()
++                || v4.is_multicast()
++                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64)
++        }
++        std::net::IpAddr::V6(v6) => {
++            if let Some(v4) = v6.to_ipv4_mapped() {
++                return is_blocked_ip_addr(std::net::IpAddr::V4(v4));
++            }
++            v6.is_loopback()
++                || v6.is_unspecified()
++                || v6.is_multicast()
++                || (v6.segments()[0] & 0xfe00) == 0xfc00
++                || (v6.segments()[0] & 0xffc0) == 0xfe80
++        }
++    }
++}
++
+ pub fn is_safe_repo_url(url: &str) -> bool {
+     if !is_valid_repo_url(url) {
+         return false;
+     }
+-    // For git@ URLs, extract the host portion. SSH interprets the LAST
+-    // '@' as the user/host separator, so we must do the same to prevent
+-    // injection via URLs like "git@github.com@127.0.0.1:repo.git".
+     let host = if let Some(rest) = url.strip_prefix("git@") {
+         let before_colon = rest.split(':').next().unwrap_or("");
+-        // Use the portion after the last '@' — this is what SSH resolves
+         let ssh_host = before_colon.rsplit('@').next().unwrap_or(before_colon);
+         ssh_host.to_ascii_lowercase()
+     } else if let Ok(parsed) = url::Url::parse(url) {
++        if !parsed.username().is_empty() || parsed.password().is_some() {
++            return false;
++        }
+         parsed.host_str().unwrap_or("").to_ascii_lowercase()
+     } else {
+         return false;
+     };
+ 
+-    // Blocklist applied to the host component only
+-    !host.starts_with("169.254.")
+-        && host != "metadata.google.internal"
+-        && !host.starts_with("localhost")
+-        && !host.starts_with("127.")
+-        && host != "[::1]"
+-        && host != "0.0.0.0"
+-        // Decimal representations of loopback (127.0.0.0/8)
+-        && !(2130706432..=2130706687).contains(&host.parse::<u64>().unwrap_or(0))
+-        // Decimal representation of 169.254.169.254
+-        && host != "2852039166"
+-        // Hex and octal IP representations
+-        && !host.starts_with("0x7f")
+-        && !host.starts_with("0xa9fe")
+-        && !host.starts_with("0177")
++    let bare_host = host.trim_matches(['[', ']']);
++    if bare_host.is_empty()
++        || bare_host.starts_with("localhost")
++        || bare_host.ends_with(".localhost")
++        || bare_host == "metadata.google.internal"
++    {
++        return false;
++    }
++    if let Ok(ip) = bare_host.parse::<std::net::IpAddr>() {
++        return !is_blocked_ip_addr(ip);
++    }
++    if let Ok(dec) = bare_host.parse::<u32>() {
++        return !is_blocked_ip_addr(std::net::IpAddr::V4(std::net::Ipv4Addr::from(dec)));
++    }
++    !bare_host.starts_with("0x") && !bare_host.starts_with("0177") && !bare_host.starts_with("127.")
+ }
+ 
+ /// Decode a webhook secret. If prefixed with "whsec_", strip the prefix
+diff --git a/src/server.rs b/src/server.rs
+index ea3d0ec..f4f8cc2 100644
+--- a/src/server.rs
++++ b/src/server.rs
+@@ -175,11 +175,16 @@ pub struct SignInLinkRateLimiter {
+     state: std::sync::Mutex<SignInLinkRateLimiterState>,
+ }
+ 
++const SIGN_IN_MAX_TRACKED_KEYS: usize = 4_096;
++const SIGN_IN_MAX_EMAIL_LEN: usize = 320;
++const SIGN_IN_MAX_CONSUMED_TOKENS: usize = 10_000;
++
+ #[derive(Default)]
+ struct SignInLinkRateLimiterState {
+     per_address: std::collections::HashMap<String, Vec<Instant>>,
+     per_ip: std::collections::HashMap<String, Vec<Instant>>,
+     global: Vec<Instant>,
++    consumed_tokens: std::collections::HashMap<[u8; 32], Instant>,
+ }
+ 
+ impl SignInLinkRateLimiter {
+@@ -189,34 +194,47 @@ impl SignInLinkRateLimiter {
+         }
+     }
+ 
+-    /// Checks if a request is allowed by all rate-limit buckets.
+-    /// If allowed, records the attempt in all buckets and returns true.
+-    /// If any limit is exceeded, returns false without recording an outbound grant.
+     pub fn check_and_record(&self, email: &str, client_ip: &str) -> bool {
++        self.check_and_record_with_eligibility(email, client_ip, true)
++    }
++
++    /// Checks if a request is allowed by all rate-limit buckets.
++    /// Uses bounded cardinality maps, avoids allocating entries on rejected
++    /// requests, and only charges the global outbound mail quota when
++    /// `is_eligible` is true.
++    pub fn check_and_record_with_eligibility(
++        &self,
++        email: &str,
++        client_ip: &str,
++        is_eligible: bool,
++    ) -> bool {
+         let now = Instant::now();
+         let fifteen_mins = Duration::from_secs(15 * 60);
+         let one_hour = Duration::from_secs(60 * 60);
+         let one_day = Duration::from_secs(24 * 60 * 60);
+ 
++        let normalized_email = email.trim().to_lowercase();
++        if normalized_email.len() > SIGN_IN_MAX_EMAIL_LEN {
++            return false;
++        }
++
+         let mut guard = match self.state.lock() {
+             Ok(g) => g,
+             Err(poisoned) => poisoned.into_inner(),
+         };
+ 
+-        // 1. Per client IP: 10 per 15 minutes
+-        let ip_attempts = guard.per_ip.entry(client_ip.to_string()).or_default();
+-        ip_attempts.retain(|&t| now.saturating_duration_since(t) < fifteen_mins);
+-        if ip_attempts.len() >= 10 {
+-            return false;
++        // 1. Per client IP: 10 per 15 minutes (without inserting on rejected calls)
++        if let Some(ip_attempts) = guard.per_ip.get_mut(client_ip) {
++            ip_attempts.retain(|&t| now.saturating_duration_since(t) < fifteen_mins);
++            if ip_attempts.len() >= 10 {
++                return false;
++            }
+         }
+ 
+         // 2. Per address: 3 per 15 minutes, 10 per day
+-        let normalized_email = email.trim().to_lowercase();
+-        if !normalized_email.is_empty() {
+-            let addr_attempts = guard
+-                .per_address
+-                .entry(normalized_email.clone())
+-                .or_default();
++        if !normalized_email.is_empty()
++            && let Some(addr_attempts) = guard.per_address.get_mut(&normalized_email)
++        {
+             addr_attempts.retain(|&t| now.saturating_duration_since(t) < one_day);
+             let in_15m = addr_attempts
+                 .iter()
+@@ -227,31 +245,78 @@ impl SignInLinkRateLimiter {
+             }
+         }
+ 
+-        // 3. Global: 100 per hour
++        // 3. Global: 100 per hour (only blocks/charges eligible outbound mail)
+         guard
+             .global
+             .retain(|&t| now.saturating_duration_since(t) < one_hour);
+-        if guard.global.len() >= 100 {
++        if is_eligible && guard.global.len() >= 100 {
+             return false;
+         }
+ 
+-        // Passed all limits; record the attempt
++        // Evict stale keys before inserting if maps reach cardinality cap.
++        if !guard.per_ip.contains_key(client_ip) && guard.per_ip.len() >= SIGN_IN_MAX_TRACKED_KEYS {
++            guard.per_ip.retain(|_, v| {
++                v.retain(|&t| now.saturating_duration_since(t) < fifteen_mins);
++                !v.is_empty()
++            });
++            if guard.per_ip.len() >= SIGN_IN_MAX_TRACKED_KEYS {
++                return false;
++            }
++        }
+         guard
+             .per_ip
+             .entry(client_ip.to_string())
+             .or_default()
+             .push(now);
+-        if !normalized_email.is_empty() {
+-            guard
+-                .per_address
+-                .entry(normalized_email)
+-                .or_default()
+-                .push(now);
++
++        if is_eligible {
++            if !normalized_email.is_empty() {
++                if !guard.per_address.contains_key(&normalized_email)
++                    && guard.per_address.len() >= SIGN_IN_MAX_TRACKED_KEYS
++                {
++                    guard.per_address.retain(|_, v| {
++                        v.retain(|&t| now.saturating_duration_since(t) < one_day);
++                        !v.is_empty()
++                    });
++                }
++                if guard.per_address.contains_key(&normalized_email)
++                    || guard.per_address.len() < SIGN_IN_MAX_TRACKED_KEYS
++                {
++                    guard
++                        .per_address
++                        .entry(normalized_email)
++                        .or_default()
++                        .push(now);
++                }
++            }
++            guard.global.push(now);
+         }
+-        guard.global.push(now);
+ 
+         true
+     }
++
++    /// Marks a sign-in link token as consumed (single-use). Returns false if already used.
++    pub fn consume_sign_in_token(&self, token: &str) -> bool {
++        use sha2::{Digest, Sha256};
++        let now = Instant::now();
++        let ttl = Duration::from_secs(35 * 60);
++        let key: [u8; 32] = Sha256::digest(token.as_bytes()).into();
++        let mut guard = match self.state.lock() {
++            Ok(g) => g,
++            Err(poisoned) => poisoned.into_inner(),
++        };
++        guard
++            .consumed_tokens
++            .retain(|_, t| now.saturating_duration_since(*t) < ttl);
++        if guard.consumed_tokens.contains_key(&key) {
++            return false;
++        }
++        if guard.consumed_tokens.len() >= SIGN_IN_MAX_CONSUMED_TOKENS {
++            guard.consumed_tokens.clear();
++        }
++        guard.consumed_tokens.insert(key, now);
++        true
++    }
+ }
+ 
+ const STATS_PER_IP_BURST: f64 = 30.0;
+@@ -868,6 +933,21 @@ async fn redirect_www(req: Request, next: Next) -> impl IntoResponse {
+     next.run(req).await
+ }
+ 
++async fn add_security_headers(req: Request, next: Next) -> impl IntoResponse {
++    let mut resp = next.run(req).await;
++    let headers = resp.headers_mut();
++    headers
++        .entry(axum::http::header::X_FRAME_OPTIONS)
++        .or_insert(axum::http::HeaderValue::from_static("DENY"));
++    headers
++        .entry(axum::http::header::REFERRER_POLICY)
++        .or_insert(axum::http::HeaderValue::from_static("no-referrer"));
++    headers
++        .entry(axum::http::header::X_CONTENT_TYPE_OPTIONS)
++        .or_insert(axum::http::HeaderValue::from_static("nosniff"));
++    resp
++}
++
+ /// Build the API router with all routes and shared state.
+ ///
+ /// Extracted from [`run_server`] so that integration tests can construct the
+@@ -1012,6 +1092,7 @@ pub fn build_router(
+             reject_invalid_authorization,
+         ))
+         .layer(middleware::from_fn(redirect_www))
++        .layer(middleware::from_fn(add_security_headers))
+         .with_state(state)
+ }
+ 
+@@ -1242,6 +1323,15 @@ async fn submit_patch(
+                 }
+                 None
+             } else {
++                if let Some(ref url) = repo
++                    && !crate::forge::is_safe_repo_url(url)
++                {
++                    warn!(
++                        "Refused remote fetch request for {}: unsafe repo URL {}",
++                        sha, repo_display
++                    );
++                    return Err(StatusCode::BAD_REQUEST.into_response());
++                }
+                 repo.clone()
+             };
+ 
+@@ -1966,6 +2056,7 @@ async fn get_patchset_summary(
+                 false,
+             )
+             .await?;
++            redact_embedded_bugs(&state, &principal, &mut details).await?;
+             Ok(Json(details))
+         }
+         Ok(None) => {
+@@ -2239,6 +2330,75 @@ async fn transcript_bug(
+     Ok(bug)
+ }
+ 
++fn redact_review_output_obj(obj: &mut serde_json::Map<String, serde_json::Value>) {
++    obj.remove("related_preexisting_dismissed");
++    let remaining_concerns = obj
++        .get_mut("concerns")
++        .and_then(|v| v.as_array_mut())
++        .map(|concerns| {
++            concerns.retain(|c| c.get("preexisting").and_then(|p| p.as_bool()) != Some(true));
++            concerns.len()
++        });
++    if let Some(len) = remaining_concerns
++        && let Some(cnt) = obj.get_mut("concerns_count")
++    {
++        *cnt = serde_json::json!(len);
++    }
++    if let Some(review_map) = obj.get_mut("review_map").and_then(|v| v.as_object_mut()) {
++        if let Some(raw_concerns) = review_map
++            .get_mut("raw_concerns")
++            .and_then(|v| v.as_array_mut())
++        {
++            raw_concerns.retain(|c| c.get("preexisting").and_then(|p| p.as_bool()) != Some(true));
++        }
++    }
++}
++
++fn redact_review_object(obj: &mut serde_json::Map<String, serde_json::Value>) {
++    obj.remove("logs");
++    if let Some(output) = obj.get_mut("output") {
++        match output {
++            serde_json::Value::Object(map) => redact_review_output_obj(map),
++            serde_json::Value::String(raw) => {
++                if let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(raw) {
++                    if let Some(map) = parsed.as_object_mut() {
++                        redact_review_output_obj(map);
++                        if let Ok(serialized) = serde_json::to_string(&parsed) {
++                            *raw = serialized;
++                        }
++                    }
++                }
++            }
++            _ => {}
++        }
++    }
++    if let Some(output_raw) = obj.get_mut("output_raw") {
++        if let Some(raw) = output_raw.as_str()
++            && let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(raw)
++            && let Some(map) = parsed.as_object_mut()
++        {
++            redact_review_output_obj(map);
++            if let Ok(serialized) = serde_json::to_string(&parsed) {
++                *output_raw = serde_json::Value::String(serialized);
++            }
++        }
++    }
++}
++
++fn redact_private_review_fields(payload: &mut serde_json::Value) {
++    let Some(map) = payload.as_object_mut() else {
++        return;
++    };
++    redact_review_object(map);
++    if let Some(reviews) = map.get_mut("reviews").and_then(|v| v.as_array_mut()) {
++        for rev in reviews {
++            if let Some(rmap) = rev.as_object_mut() {
++                redact_review_object(rmap);
++            }
++        }
++    }
++}
++
+ /// Removes embedded bug summaries the caller may not read.
+ ///
+ /// The patchset and review payloads carry each bug's problem statement,
+@@ -2250,6 +2410,9 @@ async fn redact_embedded_bugs(
+     principal: &Principal,
+     payload: &mut serde_json::Value,
+ ) -> Result<(), StatusCode> {
++    if !principal.has_global_bug_visibility() {
++        redact_private_review_fields(payload);
++    }
+     let Some(bugs) = payload.get("bugs").and_then(|b| b.as_array()) else {
+         return Ok(());
+     };
+@@ -2858,7 +3021,8 @@ async fn bug_path_handler(
+         };
+         return render_bug_markdown_response(principal, &state, &headers, &query).await;
+     }
+-    Ok(Redirect::temporary(&format!("/#/bug/{}", bugid)).into_response())
++    let encoded = crate::bug_markdown::encode_uri_component(&bugid);
++    Ok(Redirect::temporary(&format!("/#/bug/{}", encoded)).into_response())
+ }
+ 
+ async fn get_message(
+@@ -9485,13 +9649,26 @@ fn extract_client_ip(
+     addr: &std::net::SocketAddr,
+     headers: &axum::http::HeaderMap,
+ ) -> Option<std::net::IpAddr> {
+-    for name in ["x-forwarded-for", "x-real-ip", "forwarded"] {
+-        if let Some(val) = headers.get(name).and_then(|v| v.to_str().ok()) {
+-            let first = val.split(',').next().unwrap_or("").trim();
+-            if let Ok(ip) = first.parse::<std::net::IpAddr>() {
++    if is_trusted_proxy_ip(addr.ip()) {
++        if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
++            let mut last_valid = None;
++            for part in xff.rsplit(',') {
++                if let Ok(ip) = part.trim().parse::<std::net::IpAddr>() {
++                    last_valid = Some(ip);
++                    if !is_trusted_proxy_ip(ip) {
++                        return Some(ip);
++                    }
++                }
++            }
++            if let Some(ip) = last_valid {
+                 return Some(ip);
+             }
+         }
++        if let Some(real) = headers.get("x-real-ip").and_then(|v| v.to_str().ok())
++            && let Ok(ip) = real.trim().parse::<std::net::IpAddr>()
++        {
++            return Some(ip);
++        }
+     }
+     Some(addr.ip())
+ }
+@@ -9577,9 +9754,6 @@ async fn request_link(
+         let client_ip_str = client_ip
+             .map(|ip| ip.to_string())
+             .unwrap_or_else(|| addr.ip().to_string());
+-        let rate_ok = state
+-            .sign_in_link_rate_limiter
+-            .check_and_record(email, &client_ip_str);
+ 
+         let acl = &state.settings.server.acl;
+         let maintainers = crate::maintainers::get_global_maintainers();
+@@ -9592,6 +9766,10 @@ async fn request_link(
+         )
+         .await;
+ 
++        let rate_ok = state
++            .sign_in_link_rate_limiter
++            .check_and_record_with_eligibility(email, &client_ip_str, is_eligible);
++
+         if is_eligible && rate_ok {
+             let token = crate::auth::create_token(
+                 email,
+@@ -9685,6 +9863,12 @@ async fn verify_link(
+         if state.settings.server.acl.is_blocklisted(&claims.sub) {
+             return Err((StatusCode::FORBIDDEN, "User is blocklisted"));
+         }
++        if !state
++            .sign_in_link_rate_limiter
++            .consume_sign_in_token(&query.token)
++        {
++            return Err((StatusCode::UNAUTHORIZED, "Sign-in link already used"));
++        }
+         let session_token = crate::auth::create_token(
+             &claims.sub,
+             &secret,
+diff --git a/static/index.html b/static/index.html
+index 373b3b1..c751954 100644
+--- a/static/index.html
++++ b/static/index.html
+@@ -2,15 +2,6 @@
+ <html lang="en">
+ 
+ <head>
+-    <!-- Google tag (gtag.js) -->
+-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-MWD10CMTCP"></script>
+-    <script>
+-        window.dataLayer = window.dataLayer || [];
+-        function gtag(){dataLayer.push(arguments);}
+-        gtag('js', new Date());
+-
+-        gtag('config', 'G-MWD10CMTCP');
+-    </script>
+     <meta charset="UTF-8">
+     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+     <link rel="icon" type="image/x-icon" href="static/favicon.ico">
+@@ -2744,7 +2735,7 @@
+                     <div class="kv"><div class="label">Model:</div><div>${escapeHtml(providerModel)}</div></div>
+                     <div class="kv"><div class="label">Sashiko ver.:</div><div>${escapeHtml(promptsHash)}</div></div>
+                 </div>
+-                ${data.mr_url ? `<div class="section"><h2>Merge Request</h2><div style="padding: 12px; background: var(--card-bg); border-radius: 6px; border: 1px solid var(--border);"><a href="${escapeHtml(data.mr_url)}" target="_blank" rel="noopener noreferrer" style="color: var(--link); text-decoration: none; font-weight: 500;">${escapeHtml(data.mr_url)} ↗</a></div></div>` : ''}
++                ${(data.mr_url && /^https?:\/\//i.test(data.mr_url)) ? `<div class="section"><h2>Merge Request</h2><div style="padding: 12px; background: var(--card-bg); border-radius: 6px; border: 1px solid var(--border);"><a href="${escapeHtml(data.mr_url)}" target="_blank" rel="noopener noreferrer" style="color: var(--link); text-decoration: none; font-weight: 500;">${escapeHtml(data.mr_url)} ↗</a></div></div>` : ''}
+                 ${threadHtml ? `<div class="section"><h2>Thread</h2>${threadHtml}</div>` : ''}
+                 ${baselineLogsHtml}
+                 ${preexistingBugsHtml}

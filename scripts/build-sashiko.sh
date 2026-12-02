@@ -76,6 +76,26 @@ command -v cargo >/dev/null 2>&1 || { echo "Missing required tool: cargo" >&2; e
 
 mkdir -p "$REPO_ROOT/target/release" "$REPO_ROOT/data/sashiko/projects" "$REPO_ROOT/config"
 
+SASHIKO_PATCHED=0
+cleanup_sashiko() {
+  if [[ "$SASHIKO_PATCHED" -eq 1 ]]; then
+    git -C "$REPO_ROOT/vendor/sashiko" checkout -- . 2>/dev/null || true
+    git -C "$REPO_ROOT/vendor/sashiko" clean -fd 2>/dev/null || true
+  fi
+}
+trap cleanup_sashiko EXIT
+
+if [[ -d "$REPO_ROOT/patches/sashiko" ]]; then
+  shopt -s nullglob
+  for p in "$REPO_ROOT"/patches/sashiko/*.patch; do
+    echo "[*] Applying Sashiko hardening patch: $(basename "$p")"
+    git -C "$REPO_ROOT/vendor/sashiko" apply --check "$p"
+    git -C "$REPO_ROOT/vendor/sashiko" apply "$p"
+    SASHIKO_PATCHED=1
+  done
+  shopt -u nullglob
+fi
+
 echo "[*] Building integrated Sashiko ($MODE mode) from vendor/sashiko..."
 if [[ "$MODE" == "daemon" ]]; then
   cargo build --release --manifest-path "$REPO_ROOT/vendor/sashiko/Cargo.toml" \
