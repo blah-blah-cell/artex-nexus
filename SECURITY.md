@@ -4,9 +4,9 @@
 
 | Version | Supported | Notes |
 |---|---|---|
-| `main` / `v0.5.x` | Yes | Current Rust + Go release branch |
-| `v0.3.x` - `v0.4.x` | Yes | Security fixes backported where applicable |
-| `< v0.3.0` | No | Prior prototype releases |
+| `main` / `v0.6.x` | Yes | Current Rust + Go release branch (5 MCPs, Antigravity v1, Sashiko/syzbot) |
+| `v0.4.x` - `v0.5.x` | Yes | Security fixes backported where applicable |
+| `< v0.4.0` | No | Prior releases |
 
 ## Authorized use
 
@@ -43,3 +43,4 @@ If you used ARTEX-Nexus to find a vulnerability in another project or product:
 - `patch-diff-mcp` (Go): allows HTTPS requests only to `github.com`, `api.github.com`, and `gitlab.com`, refuses HTTP redirects (`http.ErrUseLastResponse`), resolves DNS in `DialContext` to block loopback, RFC1918, CGNAT, link-local, and metadata IPs (`169.254.169.254`), sends `GITHUB_TOKEN` only to `api.github.com`, and caps patch bodies at 256 KiB.
 - `scope-guard-mcp` (Go): confines `load_scope_policy` inside `SCOPE_CONFIG_DIR` via symlink-resolved path checks, isolates scopes per `scope_id`, and writes findings to a SHA-256 hash-chained append-only JSONL ledger verified by `verify_ledger_chain`.
 - `attack-surface-mcp` (Go): runs offline with no network or shell calls, confines all file reads inside `--workspace-dir` / `ATTACK_SURFACE_ROOT`, and caps scans at 2,000 files (1 MiB per source file, 8 MiB per JS bundle file, 16 MiB per OpenAPI spec).
+- `kernel-intel-mcp` (Go): enforces HTTPS-only host allowlists (`syzkaller.appspot.com`, `sashiko.dev`, `gcc.sashiko.dev`, `sashiko.sashiko.dev`), disables redirects, blocks private/loopback/link-local/metadata IPs in `DialContext` (except loopback for an explicit local Sashiko daemon), confines local Sashiko repo scans inside `--workspace-dir`, and stores authorized syzbot/sashiko credentials in a host-scoped `0600` vault (`data/auth/credentials.json`).

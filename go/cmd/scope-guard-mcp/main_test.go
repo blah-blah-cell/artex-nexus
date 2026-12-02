@@ -285,3 +285,67 @@ func TestToolsListAnnotations(t *testing.T) {
 		t.Fatalf("missing tools: seen %d of %d", len(seen), len(want))
 	}
 }
+
+func TestScopePathNormalizationAndBoundary(t *testing.T) {
+	tmp := t.TempDir()
+	cfgDir := filepath.Join(tmp, "config")
+	stateDir := filepath.Join(tmp, "state")
+	if err := os.MkdirAll(cfgDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	policyYAML := "program: path-test\nin_scope:\n  - 'https://example.com/api'\n  - 'https://port.example.test:8443/v1/'\nout_of_scope:\n  - 'https://example.com/api/admin'\n"
+	if err := os.WriteFile(filepath.Join(cfgDir, "paths.yaml"), []byte(policyYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gs, err := NewGuardState(cfgDir, stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gs.LoadPolicyFile("paths.yaml", "default"); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := buildServer(gs)
+	check := func(target string) map[string]any {
+		t.Helper()
+		req, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "check_target_in_scope", "arguments": map[string]any{"scope_id": "default", "target": target}},
+		})
+		raw, _ := srv.HandleRPC(context.Background(), req)
+		var resp map[string]any
+		_ = json.Unmarshal(raw, &resp)
+		txt := resp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		var out map[string]any
+		_ = json.Unmarshal([]byte(txt), &out)
+		return out
+	}
+
+	mustBlock := []string{
+		"https://example.com/api-internal",
+		"https://example.com/api/public/../admin",
+		"https://example.com/api//admin",
+		"https://example.com/api/./admin",
+		"https://example.com/api/%2e%2e/api/admin",
+		"https://port.example.test:8443/v1/../v2/admin",
+	}
+	for _, target := range mustBlock {
+		res := check(target)
+		if res["allowed"].(bool) {
+			t.Fatalf("expected target %q to be blocked, got: %#v", target, res)
+		}
+	}
+
+	mustAllow := []string{
+		"https://example.com/api",
+		"https://example.com/api/v1/users",
+		"https://port.example.test:8443/v1/items",
+	}
+	for _, target := range mustAllow {
+		res := check(target)
+		if !res["allowed"].(bool) {
+			t.Fatalf("expected target %q to be allowed, got: %#v", target, res)
+		}
+	}
+}
+

@@ -136,6 +136,9 @@ func newLoopbackClient(timeout time.Duration) *http.Client {
 			if err != nil {
 				return nil, err
 			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("local Sashiko client resolved no IP addresses for %s", host)
+			}
 			for _, ip := range ips {
 				if !ip.IsLoopback() {
 					return nil, fmt.Errorf("local Sashiko client refused non-loopback IP %s for %s", ip.String(), host)
@@ -174,16 +177,20 @@ func resolveSashikoBase(target, localBaseURL string) (baseURL, credHost string, 
 	if strings.EqualFold(t, "self") || strings.EqualFold(t, "sashiko.sashiko.dev") {
 		return "https://sashiko.sashiko.dev", "sashiko.sashiko.dev", false, nil
 	}
+
+	configuredLocal := strings.TrimSpace(localBaseURL)
+	if configuredLocal == "" {
+		configuredLocal = defaultSashikoLocalBaseURL
+	}
+	localParsed, localErr := url.Parse(configuredLocal)
+	localValid := localErr == nil && (localParsed.Scheme == "http" || localParsed.Scheme == "https") &&
+		localParsed.User == nil && isLoopbackHost(localParsed.Hostname())
+
 	if strings.EqualFold(t, "local") {
-		base := strings.TrimSpace(localBaseURL)
-		if base == "" {
-			base = defaultSashikoLocalBaseURL
+		if !localValid {
+			return "", "", false, fmt.Errorf("invalid local Sashiko daemon URL %q (must be loopback http/https)", configuredLocal)
 		}
-		u, perr := url.Parse(base)
-		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || !isLoopbackHost(u.Hostname()) {
-			return "", "", false, fmt.Errorf("invalid local Sashiko daemon URL %q (must be loopback http/https)", base)
-		}
-		return strings.TrimRight(u.String(), "/"), "local:" + u.Host, true, nil
+		return strings.TrimRight(localParsed.Scheme+"://"+localParsed.Host, "/"), "local:" + localParsed.Host, true, nil
 	}
 
 	u, perr := url.Parse(t)
@@ -198,10 +205,13 @@ func resolveSashikoBase(target, localBaseURL string) (baseURL, credHost string, 
 		if !strings.EqualFold(u.Scheme, "https") {
 			return "", "", false, errors.New("remote Sashiko targets require HTTPS")
 		}
+		if u.Port() != "" {
+			return "", "", false, errors.New("custom ports are prohibited on remote Sashiko targets")
+		}
 		return "https://" + host, host, false, nil
 	}
-	if isLoopbackHost(host) && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
-		return strings.TrimRight(u.Scheme+"://"+u.Host, "/"), "local:" + u.Host, true, nil
+	if localValid && strings.EqualFold(u.Scheme, localParsed.Scheme) && strings.EqualFold(u.Host, localParsed.Host) {
+		return strings.TrimRight(localParsed.Scheme+"://"+localParsed.Host, "/"), "local:" + localParsed.Host, true, nil
 	}
-	return "", "", false, fmt.Errorf("Sashiko target host %q is not allowlisted [sashiko.dev, gcc.sashiko.dev, sashiko.sashiko.dev, loopback]", host)
+	return "", "", false, fmt.Errorf("Sashiko target host %q is not allowlisted [sashiko.dev, gcc.sashiko.dev, sashiko.sashiko.dev, configured local daemon]", host)
 }

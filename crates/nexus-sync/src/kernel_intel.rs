@@ -89,24 +89,51 @@ pub fn load_vault(auth_dir: &Path) -> Result<AuthVaultData> {
     Ok(data)
 }
 
+static ATOMIC_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn write_atomic_0600(dir: &Path, target: &Path, contents: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = ATOMIC_TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".nexus-tmp-{pid}-{nanos}-{seq}"));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let write_res: Result<()> = (|| {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(contents)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp, target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 pub fn save_vault(auth_dir: &Path, data: &AuthVaultData) -> Result<()> {
     fs::create_dir_all(auth_dir)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(auth_dir, fs::Permissions::from_mode(0o700));
+        fs::set_permissions(auth_dir, fs::Permissions::from_mode(0o700))?;
     }
     let path = vault_path(auth_dir);
-    let tmp = auth_dir.join(format!("{AUTH_VAULT_FILE}.tmp"));
     let body = serde_json::to_string_pretty(data)?;
-    fs::write(&tmp, body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-    }
-    fs::rename(&tmp, &path)?;
-    Ok(())
+    write_atomic_0600(auth_dir, &path, body.as_bytes())
 }
 
 fn token_fingerprint(secret: &str) -> String {
@@ -958,7 +985,8 @@ pub fn render_sashiko_toml(opts: &SashikoLlmConfigOpts) -> Result<(String, Value
                 toml_quote(&model)
             ));
             if let Some(url) = opts.base_url.as_deref().filter(|s| !s.trim().is_empty()) {
-                out.push_str(&format!("base_url = {}\n", toml_quote(url.trim())));
+                let safe = validate_llm_base_url(url, false)?;
+                out.push_str(&format!("base_url = {}\n", toml_quote(&safe)));
             }
             if let Some(eff) = opts.effort.as_deref().filter(|s| !s.trim().is_empty()) {
                 out.push_str(&format!("effort = {}\n", toml_quote(eff.trim())));
@@ -1006,7 +1034,8 @@ pub fn render_sashiko_toml(opts: &SashikoLlmConfigOpts) -> Result<(String, Value
                 toml_quote(api_mode)
             ));
             if let Some(url) = opts.base_url.as_deref().filter(|s| !s.trim().is_empty()) {
-                out.push_str(&format!("base_url = {}\n", toml_quote(url.trim())));
+                let safe = validate_llm_base_url(url, false)?;
+                out.push_str(&format!("base_url = {}\n", toml_quote(&safe)));
             }
             if let Some(eff) = opts.effort.as_deref().filter(|s| !s.trim().is_empty()) {
                 out.push_str(&format!("effort = {}\n", toml_quote(eff.trim())));
@@ -1028,6 +1057,7 @@ pub fn render_sashiko_toml(opts: &SashikoLlmConfigOpts) -> Result<(String, Value
                     "--base-url (or ARTEX_LLM_BASE_URL) is required for provider 'openai-compatible'"
                 );
             };
+            let base_url = validate_llm_base_url(&base_url, true)?;
             let model = opts
                 .model
                 .clone()
@@ -1042,7 +1072,7 @@ pub fn render_sashiko_toml(opts: &SashikoLlmConfigOpts) -> Result<(String, Value
             out.push_str(&format!(
                 "[ai]\nprovider = \"openai-compatible\"\nmodel = {}\n\n[ai.openai_compat]\nbase_url = {}\ncontext_window_size = 128000\nmax_tokens = 16384\n",
                 toml_quote(&model),
-                toml_quote(base_url.trim())
+                toml_quote(&base_url)
             ));
             if let Some(eff) = opts.effort.as_deref().filter(|s| !s.trim().is_empty()) {
                 out.push_str(&format!("effort = {}\n", toml_quote(eff.trim())));
@@ -1064,11 +1094,12 @@ pub fn render_sashiko_toml(opts: &SashikoLlmConfigOpts) -> Result<(String, Value
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("http://127.0.0.1:11434");
+            let base_url = validate_llm_base_url(base_url, true)?;
             let conc = opts.concurrency.unwrap_or(2);
             out.push_str(&format!(
                 "[ai]\nprovider = \"ollama\"\nmodel = {}\nmax_input_tokens = 28672\n\n[ai.ollama]\nbase_url = {}\ncontext_window_size = 32768\n",
                 toml_quote(&model),
-                toml_quote(base_url)
+                toml_quote(&base_url)
             ));
             (
                 model,
@@ -1114,8 +1145,15 @@ pub fn render_sashiko_toml(opts: &SashikoLlmConfigOpts) -> Result<(String, Value
         let repo_path = opts
             .git_repo_path
             .as_deref()
-            .filter(|s| !s.trim().is_empty())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .unwrap_or("workspace/linux");
+        if Path::new(repo_path).is_absolute()
+            || repo_path.contains("..")
+            || repo_path.contains(['\r', '\n'])
+        {
+            bail!("git_repo_path must be a relative path inside workspace/ without '..'");
+        }
         let port = if opts.daemon_port == 0 {
             8080
         } else {
@@ -1141,18 +1179,74 @@ pub fn render_sashiko_toml(opts: &SashikoLlmConfigOpts) -> Result<(String, Value
     Ok((out, summary))
 }
 
+fn validate_llm_base_url(raw: &str, allow_loopback_http: bool) -> Result<String> {
+    let s = raw.trim();
+    let parsed = reqwest::Url::parse(s).with_context(|| format!("invalid base_url '{s}'"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        bail!("base_url must not contain userinfo");
+    }
+    let host = parsed
+        .host_str()
+        .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
+        .unwrap_or_default();
+    if host.is_empty() {
+        bail!("base_url must include a host");
+    }
+    let is_loop = matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1");
+    let scheme = parsed.scheme().to_ascii_lowercase();
+    if scheme == "https" {
+        if let Ok(ip) = host.parse::<std::net::IpAddr>()
+            && is_blocked_ip(ip)
+        {
+            bail!("base_url refuses private/link-local IP '{host}'");
+        }
+    } else if scheme == "http" && allow_loopback_http && is_loop {
+        // Local Ollama / loopback OpenAI-compatible gateway only.
+    } else {
+        bail!(
+            "base_url must use https:// (or loopback http:// for local ollama/openai-compatible gateways)"
+        );
+    }
+    if !is_loop {
+        if let Ok(ip) = host.parse::<std::net::IpAddr>()
+            && is_blocked_ip(ip)
+        {
+            bail!("base_url refuses private/link-local IP '{host}'");
+        }
+        if host.ends_with(".internal") || host == "metadata.google.internal" {
+            bail!("base_url refuses internal metadata host '{host}'");
+        }
+    }
+    Ok(parsed.to_string())
+}
+
+fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_unspecified()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64)
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_blocked_ip(std::net::IpAddr::V4(v4));
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 pub fn write_sashiko_config(config_dir: &Path, opts: &SashikoLlmConfigOpts) -> Result<Value> {
     fs::create_dir_all(config_dir)?;
     let (toml_text, mut summary) = render_sashiko_toml(opts)?;
     let path = config_dir.join("sashiko.toml");
-    let tmp = config_dir.join("sashiko.toml.tmp");
-    fs::write(&tmp, toml_text)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-    }
-    fs::rename(&tmp, &path)?;
+    write_atomic_0600(config_dir, &path, toml_text.as_bytes())?;
     summary["settings_path"] = json!(path.display().to_string());
     Ok(summary)
 }
@@ -1266,7 +1360,7 @@ pub fn antigravity_mcp_servers_json(repo_root: &Path) -> Value {
         },
         "attack-surface-mcp": {
             "command": surface_bin,
-            "args": ["--transport", "stdio", "--workspace-dir", root]
+            "args": ["--transport", "stdio", "--workspace-dir", workspace_dir]
         },
         "kernel-intel-mcp": {
             "command": kernel_bin,

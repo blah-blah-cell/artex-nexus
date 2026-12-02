@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -266,6 +268,40 @@ func tokenOK(r *http.Request, token string) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
 }
 
+func isLoopbackBindHost(host string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	if h == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
+func hostHeaderAllowed(rawHost string, hasToken bool) bool {
+	if hasToken {
+		return true
+	}
+	h := strings.TrimSpace(rawHost)
+	if h == "" {
+		return false
+	}
+	hostname := h
+	if parsedHost, _, err := net.SplitHostPort(h); err == nil {
+		hostname = parsedHost
+	}
+	return isLoopbackBindHost(hostname)
+}
+
+func isJSONContentType(ct string) bool {
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(mediaType, "application/json")
+}
+
 func (s *Server) HTTPHandler() http.Handler {
 	token := os.Getenv("MCP_AUTH_TOKEN")
 	mux := http.NewServeMux()
@@ -278,8 +314,16 @@ func (s *Server) HTTPHandler() http.Handler {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if !hostHeaderAllowed(r.Host, token != "") {
+			http.Error(w, "Forbidden host", http.StatusForbidden)
+			return
+		}
 		if !originsAllowed(r.Header.Values("Origin")) {
 			http.Error(w, "Forbidden origin", http.StatusForbidden)
+			return
+		}
+		if !isJSONContentType(r.Header.Get("Content-Type")) {
+			http.Error(w, "Unsupported Media Type (expected application/json)", http.StatusUnsupportedMediaType)
 			return
 		}
 		if !tokenOK(r, token) {
@@ -313,6 +357,9 @@ func (s *Server) Run(transport, host string, port int) error {
 	case "stdio", "":
 		return s.ServeStdio(context.Background(), os.Stdin, os.Stdout)
 	case "http", "streamable-http":
+		if os.Getenv("MCP_AUTH_TOKEN") == "" && !isLoopbackBindHost(host) {
+			return fmt.Errorf("refusing to bind %s HTTP server on non-loopback host %q without MCP_AUTH_TOKEN", s.Name, host)
+		}
 		addr := fmt.Sprintf("%s:%d", host, port)
 		fmt.Fprintf(os.Stderr, "[+] %s listening on http://%s/mcp\n", s.Name, addr)
 		srv := &http.Server{

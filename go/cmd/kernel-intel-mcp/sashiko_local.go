@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -173,7 +175,11 @@ func RenderSashikoSettingsTOML(in LLMProviderConfigInput) (string, map[string]an
 		buf.WriteString("max_interactions = 100\n\n")
 		buf.WriteString("[ai.agy_cli]\n")
 		if strings.TrimSpace(in.AgyBinary) != "" {
-			buf.WriteString(fmt.Sprintf("binary = %s\n", tomlQuote(strings.TrimSpace(in.AgyBinary))))
+			b := strings.TrimSpace(in.AgyBinary)
+			if b != "agy" && b != "agy.exe" {
+				return "", nil, errors.New("custom agy_binary paths are prohibited; Sashiko resolves 'agy' from PATH")
+			}
+			buf.WriteString(fmt.Sprintf("binary = %s\n", tomlQuote(b)))
 		}
 		if strings.TrimSpace(in.Effort) != "" {
 			buf.WriteString(fmt.Sprintf("effort = %s\n", tomlQuote(strings.TrimSpace(in.Effort))))
@@ -222,7 +228,11 @@ func RenderSashikoSettingsTOML(in LLMProviderConfigInput) (string, map[string]an
 		buf.WriteString("prompt_caching = true\n")
 		buf.WriteString(fmt.Sprintf("max_tokens = %d\n", maxTok))
 		if strings.TrimSpace(in.BaseURL) != "" {
-			buf.WriteString(fmt.Sprintf("base_url = %s\n", tomlQuote(strings.TrimSpace(in.BaseURL))))
+			safeURL, err := validateLLMBaseURL(in.BaseURL, false)
+			if err != nil {
+				return "", nil, err
+			}
+			buf.WriteString(fmt.Sprintf("base_url = %s\n", tomlQuote(safeURL)))
 		}
 		if strings.TrimSpace(in.Effort) != "" {
 			buf.WriteString(fmt.Sprintf("effort = %s\n", tomlQuote(strings.TrimSpace(in.Effort))))
@@ -275,7 +285,11 @@ func RenderSashikoSettingsTOML(in LLMProviderConfigInput) (string, map[string]an
 		buf.WriteString(fmt.Sprintf("api = %s\n", tomlQuote(apiMode)))
 		buf.WriteString(fmt.Sprintf("max_tokens = %d\n", maxTok))
 		if strings.TrimSpace(in.BaseURL) != "" {
-			buf.WriteString(fmt.Sprintf("base_url = %s\n", tomlQuote(strings.TrimSpace(in.BaseURL))))
+			safeURL, err := validateLLMBaseURL(in.BaseURL, false)
+			if err != nil {
+				return "", nil, err
+			}
+			buf.WriteString(fmt.Sprintf("base_url = %s\n", tomlQuote(safeURL)))
 		}
 		if in.ContextWindowSize > 0 {
 			buf.WriteString(fmt.Sprintf("context_window_size = %d\n", in.ContextWindowSize))
@@ -292,6 +306,11 @@ func RenderSashikoSettingsTOML(in LLMProviderConfigInput) (string, map[string]an
 		if baseURL == "" {
 			return "", nil, errors.New("base_url is required for provider 'openai-compatible' (or set ARTEX_LLM_BASE_URL)")
 		}
+		safeURL, err := validateLLMBaseURL(baseURL, true)
+		if err != nil {
+			return "", nil, err
+		}
+		baseURL = safeURL
 		if model == "" {
 			model = strings.TrimSpace(os.Getenv("ARTEX_LLM_MODEL"))
 		}
@@ -335,6 +354,11 @@ func RenderSashikoSettingsTOML(in LLMProviderConfigInput) (string, map[string]an
 		if baseURL == "" {
 			baseURL = "http://127.0.0.1:11434"
 		}
+		safeURL, err := validateLLMBaseURL(baseURL, true)
+		if err != nil {
+			return "", nil, err
+		}
+		baseURL = safeURL
 		ctxWin := in.ContextWindowSize
 		if ctxWin <= 0 {
 			ctxWin = 32768
@@ -389,6 +413,8 @@ func RenderSashikoSettingsTOML(in LLMProviderConfigInput) (string, map[string]an
 		repoPath := strings.TrimSpace(in.GitRepositoryPath)
 		if repoPath == "" {
 			repoPath = "workspace/linux"
+		} else if filepath.IsAbs(repoPath) || strings.Contains(repoPath, "..") || strings.ContainsAny(repoPath, "\r\n") {
+			return "", nil, errors.New("git_repository_path must be a relative path inside workspace/ without '..'")
 		}
 		buf.WriteString("\n[git]\n")
 		buf.WriteString(fmt.Sprintf("repository_path = %s\n", tomlQuote(repoPath)))
@@ -411,23 +437,82 @@ func RenderSashikoSettingsTOML(in LLMProviderConfigInput) (string, map[string]an
 	return buf.String(), summary, nil
 }
 
+func validateLLMBaseURL(raw string, allowLoopbackHTTP bool) (string, error) {
+	s := strings.TrimSpace(raw)
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", fmt.Errorf("invalid base_url: %w", err)
+	}
+	if u.User != nil {
+		return "", errors.New("base_url must not contain userinfo")
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return "", errors.New("base_url must include a host")
+	}
+	isLoop := isLoopbackHost(host)
+	scheme := strings.ToLower(u.Scheme)
+	if scheme == "https" {
+		if ip := net.ParseIP(host); ip != nil && isBlockedIP(ip) {
+			return "", fmt.Errorf("base_url refuses private/link-local IP %q", host)
+		}
+	} else if scheme == "http" && allowLoopbackHTTP && isLoop {
+		// Local Ollama / loopback OpenAI-compatible gateway only.
+	} else {
+		return "", errors.New("base_url must use https:// (or loopback http:// for local ollama/openai-compatible gateways)")
+	}
+	if !isLoop {
+		if ip := net.ParseIP(host); ip != nil && isBlockedIP(ip) {
+			return "", fmt.Errorf("base_url refuses private/link-local IP %q", host)
+		}
+		if strings.HasSuffix(host, ".internal") || host == "metadata.google.internal" {
+			return "", fmt.Errorf("base_url refuses internal metadata host %q", host)
+		}
+	}
+	return u.String(), nil
+}
+
 func (l *LocalSashikoConfig) ConfigureLLM(in LLMProviderConfigInput) (map[string]any, error) {
 	if err := os.MkdirAll(l.ConfigDir, 0o755); err != nil {
 		return nil, err
+	}
+	if in.EnableDaemonSections && strings.TrimSpace(in.GitRepositoryPath) != "" {
+		rel := strings.TrimPrefix(strings.TrimSpace(in.GitRepositoryPath), "workspace/")
+		if _, err := pathguard.ResolveConfined(l.WorkspaceDir, rel, false); err != nil {
+			return nil, fmt.Errorf("git_repository_path rejected: %w", err)
+		}
 	}
 	content, summary, err := RenderSashikoSettingsTOML(in)
 	if err != nil {
 		return nil, err
 	}
 	settingsFile := l.settingsPath()
-	tmp := settingsFile + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
+	f, err := os.CreateTemp(l.ConfigDir, ".sashiko-*.toml.tmp")
+	if err != nil {
+		return nil, err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if _, err := f.WriteString(content); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
 		return nil, err
 	}
 	if err := os.Rename(tmp, settingsFile); err != nil {
-		_ = os.Remove(tmp)
 		return nil, err
 	}
+	cleanup = false
 	summary["settings_path"] = settingsFile
 	summary["status"] = "configured"
 	return summary, nil
@@ -490,7 +575,52 @@ func (l *LocalSashikoConfig) resolveWorkspaceRepo(repoPath string) (string, erro
 	if err != nil || !st.IsDir() {
 		return "", fmt.Errorf("repo_path %q is not an accessible directory", target)
 	}
+	dotGit := filepath.Join(resolved, ".git")
+	if _, err := os.Lstat(dotGit); err != nil {
+		return "", fmt.Errorf("repo_path %q must contain its own .git directory inside workspace", target)
+	}
+	resolvedDotGit, err := pathguard.ResolveConfined(l.WorkspaceDir, dotGit, true)
+	if err != nil {
+		return "", fmt.Errorf("repo_path .git rejected: %w", err)
+	}
+	if gst, err := os.Stat(resolvedDotGit); err == nil && !gst.IsDir() {
+		raw, rerr := os.ReadFile(resolvedDotGit)
+		if rerr != nil {
+			return "", fmt.Errorf("cannot read .git pointer file: %w", rerr)
+		}
+		line := strings.TrimSpace(string(raw))
+		if !strings.HasPrefix(line, "gitdir:") {
+			return "", errors.New("invalid .git pointer file")
+		}
+		ptr := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
+		if !filepath.IsAbs(ptr) {
+			ptr = filepath.Join(resolved, ptr)
+		}
+		if _, err := pathguard.ResolveConfined(l.WorkspaceDir, ptr, true); err != nil {
+			return "", fmt.Errorf("repo_path .git gitdir target escapes workspace: %w", err)
+		}
+	}
 	return resolved, nil
+}
+
+func (l *LocalSashikoConfig) gitCeilingEnv() []string {
+	ws := l.WorkspaceDir
+	if realWS, err := filepath.EvalSymlinks(ws); err == nil {
+		ws = realWS
+	}
+	if absWS, err := filepath.Abs(ws); err == nil {
+		ws = absWS
+	}
+	ceiling := filepath.Dir(ws)
+	env := os.Environ()
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "GIT_CEILING_DIRECTORIES=") || strings.HasPrefix(kv, "GIT_DIR=") || strings.HasPrefix(kv, "GIT_WORK_TREE=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "GIT_CEILING_DIRECTORIES="+ceiling)
 }
 
 type LocalReviewArgs struct {
@@ -584,7 +714,7 @@ func (l *LocalSashikoConfig) RunReview(ctx context.Context, args LocalReviewArgs
 		}
 	}
 	if strings.TrimSpace(args.CustomPrompt) != "" {
-		cmdArgs = append(cmdArgs, "--custom-prompt", strings.TrimSpace(args.CustomPrompt))
+		cmdArgs = append(cmdArgs, "--custom-prompt="+strings.TrimSpace(args.CustomPrompt))
 	}
 
 	timeoutSecs := args.TimeoutSecs
@@ -599,6 +729,7 @@ func (l *LocalSashikoConfig) RunReview(ctx context.Context, args LocalReviewArgs
 
 	cmd := exec.CommandContext(rctx, bin, cmdArgs...)
 	cmd.Dir = repoDir
+	cmd.Env = l.gitCeilingEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -723,6 +854,7 @@ func (l *LocalSashikoConfig) RunScan(ctx context.Context, args LocalScanArgs) (m
 		}
 		cmdArgs = append(cmdArgs, "--model", strings.TrimSpace(args.Model))
 	}
+	cmdArgs = append(cmdArgs, "--")
 	cmdArgs = append(cmdArgs, cleanPaths...)
 
 	timeoutSecs := args.TimeoutSecs
@@ -737,6 +869,7 @@ func (l *LocalSashikoConfig) RunScan(ctx context.Context, args LocalScanArgs) (m
 
 	cmd := exec.CommandContext(rctx, bin, cmdArgs...)
 	cmd.Dir = repoDir
+	cmd.Env = l.gitCeilingEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

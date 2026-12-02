@@ -61,12 +61,13 @@ func (c *SyzbotClient) doGet(ctx context.Context, rawURL string, maxBytes int64)
 	req.Header.Set("User-Agent", userAgentHeader)
 	req.Header.Set("Accept", "application/json, text/plain;q=0.9")
 
-	// Strictly scope syzbot credentials to syzkaller.appspot.com (or explicit test baseURL).
+	// Strictly scope syzbot credentials to HTTPS syzkaller.appspot.com (or explicit loopback test baseURL).
 	authenticated := false
 	baseParsed, _ := url.Parse(c.baseURL)
-	hostMatches := allowedSyzbotHosts[strings.ToLower(u.Hostname())] ||
-		(baseParsed != nil && strings.EqualFold(u.Host, baseParsed.Host))
-	if hostMatches && c.vault != nil {
+	isProdHost := allowedSyzbotHosts[strings.ToLower(u.Hostname())] && strings.EqualFold(u.Scheme, "https") && u.Port() == ""
+	isTestBase := baseParsed != nil && isLoopbackHost(baseParsed.Hostname()) &&
+		strings.EqualFold(u.Scheme, baseParsed.Scheme) && strings.EqualFold(u.Host, baseParsed.Host)
+	if (isProdHost || isTestBase) && c.vault != nil {
 		if cred, _ := c.vault.GetSyzbot(); cred != nil {
 			if cred.BearerToken != "" {
 				req.Header.Set("Authorization", "Bearer "+cred.BearerToken)
@@ -359,18 +360,24 @@ func (c *SyzbotClient) FetchArtifact(ctx context.Context, artifactURLOrPath stri
 			return nil, errors.New("URL userinfo is prohibited")
 		}
 		baseParsed, _ := url.Parse(c.baseURL)
-		hostOK := allowedSyzbotHosts[strings.ToLower(u.Hostname())] ||
-			(baseParsed != nil && strings.EqualFold(u.Host, baseParsed.Host))
-		if !hostOK {
-			return nil, fmt.Errorf("artifact host %q is not allowlisted for syzbot", u.Hostname())
-		}
-		if !strings.EqualFold(u.Scheme, "https") && (baseParsed == nil || !strings.EqualFold(u.Host, baseParsed.Host)) {
-			return nil, errors.New("syzbot artifact fetches require HTTPS")
-		}
+		hostLower := strings.ToLower(u.Hostname())
 		if !syzbotArtifactTag[u.Path] {
 			return nil, fmt.Errorf("unsupported syzbot artifact path %q", u.Path)
 		}
-		targetURL = u.String()
+		if allowedSyzbotHosts[hostLower] {
+			if !strings.EqualFold(u.Scheme, "https") {
+				return nil, errors.New("syzbot artifact fetches require HTTPS")
+			}
+			if u.Port() != "" {
+				return nil, errors.New("custom ports are prohibited on syzbot artifact URLs")
+			}
+			targetURL = "https://" + hostLower + u.RequestURI()
+		} else if baseParsed != nil && isLoopbackHost(baseParsed.Hostname()) &&
+			strings.EqualFold(u.Scheme, baseParsed.Scheme) && strings.EqualFold(u.Host, baseParsed.Host) {
+			targetURL = strings.TrimRight(c.baseURL, "/") + u.RequestURI()
+		} else {
+			return nil, fmt.Errorf("artifact host %q is not allowlisted for syzbot", u.Hostname())
+		}
 	}
 
 	raw, _, authed, err := c.doGet(ctx, targetURL, maxArtifactBytes)

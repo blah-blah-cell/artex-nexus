@@ -211,3 +211,36 @@ func TestToolsListExplicitBooleanAnnotations(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPContentTypeAndHostValidation(t *testing.T) {
+	t.Setenv("MCP_AUTH_TOKEN", "")
+	srv := New("sec-mcp", "0.6.0")
+	ts := httptest.NewServer(srv.HTTPHandler())
+	defer ts.Close()
+
+	// text/plain simple CORS request must be rejected with 415.
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("Content-Type", "text/plain")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnsupportedMediaType {
+		t.Fatalf("expected 415 for text/plain, got %d", resp.StatusCode)
+	}
+
+	// Non-loopback Host header without MCP_AUTH_TOKEN must be rejected with 403.
+	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Host = "evil.example:8901"
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-loopback Host without token, got %d", resp2.StatusCode)
+	}
+}
+

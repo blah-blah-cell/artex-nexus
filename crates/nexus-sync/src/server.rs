@@ -106,13 +106,44 @@ fn go_canonical_json(entry: &LedgerEntry) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    const BLOCK: usize = 64;
+    let mut k = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        let digest = Sha256::digest(key);
+        k[..32].copy_from_slice(&digest);
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; BLOCK];
+    let mut opad = [0x5cu8; BLOCK];
+    for i in 0..BLOCK {
+        ipad[i] ^= k[i];
+        opad[i] ^= k[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(msg);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    outer.finalize().into()
+}
+
 pub fn compute_ledger_hash(entry: &LedgerEntry) -> Result<String> {
     let canonical = go_canonical_json(entry)?;
-    let mut hasher = Sha256::new();
-    hasher.update(entry.prev_sha256.as_bytes());
-    hasher.update(b"|");
-    hasher.update(&canonical);
-    Ok(hex::encode(hasher.finalize()))
+    let mut msg = Vec::with_capacity(entry.prev_sha256.len() + 1 + canonical.len());
+    msg.extend_from_slice(entry.prev_sha256.as_bytes());
+    msg.push(b'|');
+    msg.extend_from_slice(&canonical);
+    if let Ok(key) = std::env::var("SCOPE_LEDGER_HMAC_KEY")
+        && !key.is_empty()
+    {
+        return Ok(hex::encode(hmac_sha256(key.as_bytes(), &msg)));
+    }
+    Ok(hex::encode(Sha256::digest(&msg)))
 }
 
 pub fn default_cors_origins() -> Vec<String> {
@@ -589,6 +620,50 @@ fn handle_kernel_post(path: &str, body: &[u8], kernel: &KernelServeDirs) -> Resu
     }
 }
 
+fn console_auth_token() -> Option<String> {
+    std::env::var("NEXUS_CONSOLE_TOKEN")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            std::env::var("MCP_AUTH_TOKEN")
+                .ok()
+                .filter(|s| !s.is_empty())
+        })
+}
+
+fn bearer_token_ok(req: &HttpRequest, expected: &str) -> bool {
+    let Some(auth) = req
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let Some(got) = auth.strip_prefix("Bearer ") else {
+        return false;
+    };
+    if got.len() != expected.len() {
+        return false;
+    }
+    got.as_bytes()
+        .iter()
+        .zip(expected.as_bytes())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
+
+fn is_json_content_type(req: &HttpRequest) -> bool {
+    let Some(ct) = req
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let media = ct.split(';').next().unwrap_or("").trim();
+    media.eq_ignore_ascii_case("application/json")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_dashboard_request(
     req: HttpRequest,
@@ -600,11 +675,10 @@ fn handle_dashboard_request(
     allowed_origins: &[String],
     allowed_hosts: &HashSet<String>,
 ) -> HttpResponse {
-    // Reject DNS-rebinding requests carrying an unknown Host header.
-    if let Some(host) = extract_host_header(&req)
-        && !allowed_hosts.contains(&host)
-    {
-        return with_security_headers(HttpResponse::text(403, "Forbidden host"));
+    // Reject DNS-rebinding or HTTP/1.0 requests carrying a missing, non-UTF8, or unknown Host header.
+    match extract_host_header(&req) {
+        Some(host) if allowed_hosts.contains(&host) => {}
+        _ => return with_security_headers(HttpResponse::text(403, "Forbidden host")),
     }
 
     let origin_check = check_origin(&req, allowed_origins);
@@ -623,7 +697,10 @@ fn handle_dashboard_request(
         let mut resp = with_security_headers(
             HttpResponse::empty(204)
                 .with_header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
-                .with_header("Access-Control-Allow-Headers", "Content-Type"),
+                .with_header(
+                    "Access-Control-Allow-Headers",
+                    "Content-Type, Authorization",
+                ),
         );
         if let Some(origin) = cors {
             resp = resp
@@ -636,7 +713,21 @@ fn handle_dashboard_request(
     let full_url = req.uri.clone();
     let (path, qparams) = parse_query_params(&full_url);
 
+    // Require bearer auth on privileged kernel-intel API routes whenever a console/MCP token is configured.
+    if path.starts_with("/api/kernel/")
+        && let Some(expected) = console_auth_token()
+        && !bearer_token_ok(&req, &expected)
+    {
+        return with_security_headers(HttpResponse::text(401, "Unauthorized"));
+    }
+
     if req.method == Method::POST {
+        if !is_json_content_type(&req) {
+            return with_security_headers(HttpResponse::text(
+                415,
+                "Unsupported Media Type (expected application/json)",
+            ));
+        }
         if matches!(
             path,
             "/api/kernel/auth/syzbot" | "/api/kernel/auth/sashiko" | "/api/kernel/sashiko/config"
@@ -874,6 +965,15 @@ pub fn spawn_dashboard_with_kernel(
     })
 }
 
+fn is_loopback_bind_host(host: &str) -> bool {
+    let h = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
+    if h == "localhost" {
+        return true;
+    }
+    h.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
 pub fn cmd_serve(
     host: &str,
     port: u16,
@@ -883,6 +983,11 @@ pub fn cmd_serve(
     kernel_dirs: KernelServeDirs,
     cors_origins: Vec<String>,
 ) -> Result<()> {
+    if !is_loopback_bind_host(host) && console_auth_token().is_none() {
+        anyhow::bail!(
+            "refusing to bind nexus-sync serve on non-loopback host '{host}' without NEXUS_CONSOLE_TOKEN or MCP_AUTH_TOKEN"
+        );
+    }
     let _ = open_readonly(&db_path)?;
     let addr = format!("{host}:{port}");
     let mut origins = if cors_origins.is_empty() {

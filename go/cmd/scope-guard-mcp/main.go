@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -238,6 +239,21 @@ type parsedTarget struct {
 	path string
 }
 
+func canonicalScopePath(rawPath, rawEscaped string) (string, bool) {
+	if rawPath == "" {
+		return "", true
+	}
+	if strings.ContainsRune(rawPath, '\\') {
+		return "", false
+	}
+	escLower := strings.ToLower(rawEscaped)
+	if strings.Contains(escLower, "%2e") || strings.Contains(escLower, "%2f") || strings.Contains(escLower, "%5c") {
+		return "", false
+	}
+	cleaned := path.Clean("/" + rawPath)
+	return cleaned, true
+}
+
 func parseTarget(raw string) (parsedTarget, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -257,17 +273,21 @@ func parseTarget(raw string) (parsedTarget, bool) {
 	if err != nil || u.User != nil {
 		return parsedTarget{}, false
 	}
+	cleanPath, ok := canonicalScopePath(u.Path, u.EscapedPath())
+	if !ok {
+		return parsedTarget{}, false
+	}
 	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if ip := net.ParseIP(h); ip != nil {
-		return parsedTarget{host: ip.String(), port: u.Port(), path: u.Path}, true
+		return parsedTarget{host: ip.String(), port: u.Port(), path: cleanPath}, true
 	}
 	if ip := parseNonStandardIPv4(h); ip != nil {
-		return parsedTarget{host: ip.String(), port: u.Port(), path: u.Path}, true
+		return parsedTarget{host: ip.String(), port: u.Port(), path: cleanPath}, true
 	}
 	if !isValidHostname(h) {
 		return parsedTarget{}, false
 	}
-	return parsedTarget{host: h, port: u.Port(), path: u.Path}, true
+	return parsedTarget{host: h, port: u.Port(), path: cleanPath}, true
 }
 
 func validateRule(rawRule string) error {
@@ -343,11 +363,14 @@ func ruleMatches(t parsedTarget, rule string) bool {
 		return false
 	}
 	if rulePath != "" {
+		cleanRule := path.Clean("/" + rulePath)
 		tp := strings.ToLower(t.path)
 		if tp == "" {
 			tp = "/"
+		} else {
+			tp = path.Clean("/" + tp)
 		}
-		if !strings.HasPrefix(tp, rulePath) {
+		if cleanRule != "/" && tp != cleanRule && !strings.HasPrefix(tp, cleanRule+"/") {
 			return false
 		}
 	}
@@ -582,7 +605,7 @@ func (g *GuardState) LoadPolicyFile(policyFile, sid string) (ScopePolicy, error)
 }
 
 func buildServer(state *GuardState) *mcpserver.Server {
-	srv := mcpserver.New("scope-guard-mcp", "0.5.0")
+	srv := mcpserver.New("scope-guard-mcp", "0.6.0")
 
 	srv.Register(mcpserver.Tool{
 		Name:        "load_scope_policy",
@@ -881,7 +904,7 @@ func buildServer(state *GuardState) *mcpserver.Server {
 						"tool": map[string]any{
 							"driver": map[string]any{
 								"name":    "artex-nexus-scope-guard",
-								"version": "0.5.0",
+								"version": "0.6.0",
 								"rules":   rules,
 							},
 						},

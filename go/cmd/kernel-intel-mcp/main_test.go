@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func makeTestJWT(claims map[string]any) string {
@@ -290,3 +291,52 @@ func TestKernelIntelMCPToolsListHasAnnotations(t *testing.T) {
 		}
 	}
 }
+
+func TestSecurityHardening(t *testing.T) {
+	// 1. Custom agy_binary paths must be rejected.
+	if _, _, err := RenderSashikoSettingsTOML(LLMProviderConfigInput{Provider: "agy-cli", AgyBinary: "/tmp/evil"}); err == nil {
+		t.Fatal("expected error for arbitrary agy_binary path")
+	}
+	// 2. Remote non-HTTPS or metadata/private base_url must be rejected.
+	for _, bad := range []string{
+		"http://attacker.example/v1",
+		"https://169.254.169.254/latest",
+		"https://metadata.google.internal/v1",
+		"https://user:pass@api.openai.com/v1",
+	} {
+		if _, _, err := RenderSashikoSettingsTOML(LLMProviderConfigInput{Provider: "claude", BaseURL: bad}); err == nil {
+			t.Fatalf("expected error for unsafe base_url %q", bad)
+		}
+	}
+	// 3. Syzbot FetchArtifact must refuse plaintext http:// and custom ports on production host.
+	sc := NewSyzbotClient(defaultSyzbotBaseURL, newSSRFHardenedClient(5*time.Second), nil)
+	if _, err := sc.FetchArtifact(context.Background(), "http://syzkaller.appspot.com/text?tag=CrashReport&x=1"); err == nil {
+		t.Fatal("expected FetchArtifact to reject plaintext http:// on syzkaller.appspot.com")
+	}
+	if _, err := sc.FetchArtifact(context.Background(), "https://syzkaller.appspot.com:8443/text?tag=CrashReport&x=1"); err == nil {
+		t.Fatal("expected FetchArtifact to reject custom port on syzkaller.appspot.com")
+	}
+	// 4. resolveSashikoBase must reject arbitrary loopback ports not matching configured local daemon.
+	if _, _, _, err := resolveSashikoBase("http://127.0.0.1:6379", "http://127.0.0.1:8080"); err == nil {
+		t.Fatal("expected resolveSashikoBase to reject unconfigured loopback port 6379")
+	}
+	if base, _, isLocal, err := resolveSashikoBase("http://127.0.0.1:8080", "http://127.0.0.1:8080"); err != nil || !isLocal || base != "http://127.0.0.1:8080" {
+		t.Fatalf("expected configured loopback daemon to succeed, got base=%q isLocal=%v err=%v", base, isLocal, err)
+	}
+	// 5. resolveWorkspaceRepo must reject non-git directories and .git gitdir pointers escaping workspace.
+	ws := t.TempDir()
+	outside := t.TempDir()
+	local := &LocalSashikoConfig{RepoRoot: ws, ConfigDir: ws, WorkspaceDir: ws, LocalBaseURL: defaultSashikoLocalBaseURL}
+	nonGit := filepath.Join(ws, "plain")
+	_ = os.MkdirAll(nonGit, 0o755)
+	if _, err := local.resolveWorkspaceRepo("plain"); err == nil {
+		t.Fatal("expected resolveWorkspaceRepo to reject directory without .git")
+	}
+	escaped := filepath.Join(ws, "escaped")
+	_ = os.MkdirAll(escaped, 0o755)
+	_ = os.WriteFile(filepath.Join(escaped, ".git"), []byte("gitdir: "+outside+"\n"), 0o600)
+	if _, err := local.resolveWorkspaceRepo("escaped"); err == nil {
+		t.Fatal("expected resolveWorkspaceRepo to reject .git gitdir pointer escaping workspace")
+	}
+}
+

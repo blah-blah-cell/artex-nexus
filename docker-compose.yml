@@ -156,6 +156,7 @@ services:
     restart: unless-stopped
     command: ["nexus-sync", "serve", "--host", "0.0.0.0", "--port", "8088", "--db", "/data/cve_kb_med_plus.sqlite", "--receipts-dir", "/state/receipts", "--knowledge-dir", "/opt/artex-nexus-knowledge", "--config-dir", "/config", "--auth-dir", "/state/auth", "--sashiko-state-dir", "/state/sashiko"]
     environment:
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?set MCP_AUTH_TOKEN in .env before starting Docker Compose}
       SYZBOT_BEARER_TOKEN: ${SYZBOT_BEARER_TOKEN:-}
       SYZBOT_COOKIE: ${SYZBOT_COOKIE:-}
       SASHIKO_API_TOKEN: ${SASHIKO_API_TOKEN:-}
