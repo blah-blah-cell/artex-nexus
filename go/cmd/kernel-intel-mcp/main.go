@@ -75,7 +75,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 				"offset":    map[string]any{"type": "integer", "description": "Pagination offset (default 0)"},
 			},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: true},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			return syzbot.ListBugs(
 				ctx,
@@ -101,7 +106,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 			},
 			"required": []string{"bug_id_or_url"},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: true},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			return syzbot.GetBug(ctx, argStr(args, "bug_id_or_url"))
 		},
@@ -118,7 +128,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 			},
 			"required": []string{"artifact_url_or_path"},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: true},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			return syzbot.FetchArtifact(ctx, argStr(args, "artifact_url_or_path"))
 		},
@@ -138,7 +153,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 			},
 			"required": []string{"action"},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: false,
+			IdempotentHint:  false,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			switch strings.ToLower(argStr(args, "action")) {
 			case "status":
@@ -207,7 +227,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 				"per_page":     map[string]any{"type": "integer", "description": "Items per page (1-100, default 20)"},
 			},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: true},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			return sashikoRemote.ListPatchsets(
 				ctx,
@@ -236,7 +261,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 				"per_page":     map[string]any{"type": "integer", "description": "Optional patches per page (1-100)"},
 			},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: true},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			return sashikoRemote.GetReview(
 				ctx,
@@ -270,7 +300,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 				"per_page":           map[string]any{"type": "integer"},
 			},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: true},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			filters := map[string]string{
 				"q":                  argStr(args, "query"),
@@ -298,7 +333,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 			},
 			"required": []string{"bug_id"},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: true},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			return sashikoRemote.GetBug(ctx, argStr(args, "target"), argStr(args, "bug_id"), argBool(args, "markdown"))
 		},
@@ -321,7 +361,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 			},
 			"required": []string{"action"},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: false,
+			IdempotentHint:  false,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			target := argStr(args, "target")
 			_, credHost, _, err := sashikoRemote.resolveTarget(target)
@@ -368,7 +413,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 		Name:        "sashiko_local_status",
 		Description: "Inspect the integrated local Sashiko installation inside ARTEX-Nexus: compiled binary, bundled prompts, active LLM provider in config/sashiko.toml, Antigravity CLI (`agy`) availability, and local daemon health.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: false},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   false,
+		},
 		Handler: func(ctx context.Context, _ map[string]any) (any, error) {
 			return sashikoLocal.Status(ctx, sashikoRemote), nil
 		},
@@ -398,7 +448,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 			},
 			"required": []string{"provider"},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: false},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: false,
+			IdempotentHint:  true,
+			OpenWorldHint:   false,
+		},
 		Handler: func(_ context.Context, args map[string]any) (any, error) {
 			return sashikoLocal.ConfigureLLM(LLMProviderConfigInput{
 				Provider:             argStr(args, "provider"),
@@ -443,7 +498,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 			},
 			"required": []string{"repo_path"},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  false,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			return sashikoLocal.RunReview(ctx, LocalReviewArgs{
 				RepoPath:                 argStr(args, "repo_path"),
@@ -485,7 +545,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 			},
 			"required": []string{"repo_path", "paths"},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: false,
+			IdempotentHint:  false,
+			OpenWorldHint:   true,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			return sashikoLocal.RunScan(ctx, LocalScanArgs{
 				RepoPath:    argStr(args, "repo_path"),
@@ -519,7 +584,12 @@ func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashi
 			},
 			"required": []string{"submission_type"},
 		},
-		Annotations: mcpserver.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: false},
+		Annotations: mcpserver.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: false,
+			IdempotentHint:  false,
+			OpenWorldHint:   false,
+		},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			subType := strings.ToLower(argStr(args, "submission_type"))
 			payload := map[string]any{"type": subType}

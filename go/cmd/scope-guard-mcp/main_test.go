@@ -348,4 +348,3 @@ func TestScopePathNormalizationAndBoundary(t *testing.T) {
 		}
 	}
 }
-

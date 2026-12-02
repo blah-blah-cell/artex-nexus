@@ -272,23 +272,185 @@ func TestKernelIntelMCPToolsListHasAnnotations(t *testing.T) {
 	var resp struct {
 		Result struct {
 			Tools []struct {
-				Name        string         `json:"name"`
-				Annotations map[string]any `json:"annotations"`
+				Name        string          `json:"name"`
+				Annotations map[string]bool `json:"annotations"`
 			} `json:"tools"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		t.Fatalf("unmarshal tools/list failed: %v", err)
 	}
-	if len(resp.Result.Tools) != 14 {
-		t.Fatalf("expected 14 tools in kernel-intel-mcp, got %d", len(resp.Result.Tools))
+	want := map[string]map[string]bool{
+		"syzbot_list_bugs":       {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true},
+		"syzbot_get_bug":         {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true},
+		"syzbot_fetch_artifact":  {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true},
+		"syzbot_auth":            {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true},
+		"sashiko_list_patchsets": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true},
+		"sashiko_get_review":     {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true},
+		"sashiko_list_bugs":      {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true},
+		"sashiko_get_bug":        {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true},
+		"sashiko_auth":           {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true},
+		"sashiko_local_status":   {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+		"sashiko_configure_llm":  {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+		"sashiko_local_review":   {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true},
+		"sashiko_local_scan":     {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true},
+		"sashiko_local_submit":   {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
 	}
+	if len(resp.Result.Tools) != len(want) {
+		t.Fatalf("expected %d tools in kernel-intel-mcp, got %d", len(want), len(resp.Result.Tools))
+	}
+	seen := make(map[string]bool, len(resp.Result.Tools))
 	for _, tool := range resp.Result.Tools {
-		for _, k := range []string{"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"} {
-			if _, ok := tool.Annotations[k]; !ok {
+		expected, ok := want[tool.Name]
+		if !ok {
+			t.Fatalf("unexpected tool %q in tools/list", tool.Name)
+		}
+		seen[tool.Name] = true
+		for k, wantVal := range expected {
+			gotVal, exists := tool.Annotations[k]
+			if !exists {
 				t.Fatalf("tool %s missing explicit annotation %s", tool.Name, k)
 			}
+			if gotVal != wantVal {
+				t.Fatalf("tool %s annotation %s = %v, want %v", tool.Name, k, gotVal, wantVal)
+			}
 		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Fatalf("expected tool %q missing from tools/list", name)
+		}
+	}
+}
+
+func TestKernelIntelMCPAllToolsDispatch(t *testing.T) {
+	syzSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/upstream":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"version": 1,
+				"bugs":    []map[string]any{{"title": "KASAN: use-after-free in test", "link": "/bug?extid=abcdef0123456789abcd"}},
+			})
+		case "/bug":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"version": 1,
+				"title":   "KASAN: use-after-free in test",
+				"id":      "abcdef0123456789abcd",
+				"crashes": []map[string]any{},
+			})
+		case "/x/repro.c":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("int main(void) { return 0; }\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer syzSrv.Close()
+
+	sashikoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/patchsets":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"id": 1, "subject": "[PATCH] test"}}, "total": 1})
+		case "/api/patchset":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "subject": "[PATCH] test", "reviews": []any{}})
+		case "/api/bugs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"id": 42, "bugid": "bug-42"}}, "total": 1})
+		case "/api/bug":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 42, "bugid": "bug-42", "severity": "high"})
+		case "/api/submit":
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "queued", "id": 99})
+		case "/api/stats":
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer sashikoSrv.Close()
+
+	dir := t.TempDir()
+	vault := NewAuthVault(dir)
+	syzClient := NewSyzbotClient(syzSrv.URL, syzSrv.Client(), vault)
+	sashikoRemote := NewSashikoRemoteClient(sashikoSrv.Client(), sashikoSrv.Client(), sashikoSrv.URL, dir, vault)
+	sashikoRemote.testOverrideBase = sashikoSrv.URL
+	sashikoLocal := &LocalSashikoConfig{
+		RepoRoot:      dir,
+		ConfigDir:     dir,
+		WorkspaceDir:  dir,
+		LocalBaseURL:  sashikoSrv.URL,
+		LocalStateDir: dir,
+	}
+	srv := buildServer(syzClient, sashikoRemote, sashikoLocal, vault)
+
+	callTool := func(t *testing.T, name string, args map[string]any) (string, bool) {
+		t.Helper()
+		reqBytes, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      name,
+				"arguments": args,
+			},
+		})
+		if err != nil {
+			t.Fatalf("marshal %s request failed: %v", name, err)
+		}
+		raw, _ := srv.HandleRPC(context.Background(), reqBytes)
+		var resp struct {
+			Result struct {
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+				IsError bool `json:"isError"`
+			} `json:"result"`
+			Error any `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			t.Fatalf("unmarshal %s response failed: %v (raw=%s)", name, err, string(raw))
+		}
+		if resp.Error != nil {
+			t.Fatalf("tool %s returned JSON-RPC error: %#v", name, resp.Error)
+		}
+		if len(resp.Result.Content) == 0 {
+			t.Fatalf("tool %s returned empty content", name)
+		}
+		return resp.Result.Content[0].Text, resp.Result.IsError
+	}
+
+	cases := []struct {
+		name        string
+		args        map[string]any
+		wantErr     bool
+		wantContain string
+	}{
+		{name: "syzbot_list_bugs", args: map[string]any{"namespace": "upstream", "limit": 5}, wantContain: "use-after-free"},
+		{name: "syzbot_get_bug", args: map[string]any{"bug_id_or_url": "abcdef0123456789abcd"}, wantContain: "abcdef0123456789abcd"},
+		{name: "syzbot_fetch_artifact", args: map[string]any{"artifact_url_or_path": "/x/repro.c"}, wantContain: "int main(void)"},
+		{name: "syzbot_auth", args: map[string]any{"action": "status"}, wantContain: "signed_in"},
+		{name: "sashiko_list_patchsets", args: map[string]any{"target": "sashiko.dev"}, wantContain: "[PATCH] test"},
+		{name: "sashiko_get_review", args: map[string]any{"target": "sashiko.dev", "patchset_id": "1", "summary_only": true}, wantContain: "/api/patchset"},
+		{name: "sashiko_list_bugs", args: map[string]any{"target": "sashiko.dev"}, wantContain: "bug-42"},
+		{name: "sashiko_get_bug", args: map[string]any{"target": "sashiko.dev", "bug_id": "42"}, wantContain: "bug-42"},
+		{name: "sashiko_auth", args: map[string]any{"action": "status", "target": "sashiko.dev"}, wantContain: "signed_in"},
+		{name: "sashiko_local_status", args: map[string]any{}, wantContain: "settings_path"},
+		{name: "sashiko_configure_llm", args: map[string]any{"provider": "agy-cli", "model": "gemini-4-carbon"}, wantContain: "agy-cli"},
+		{name: "sashiko_local_review", args: map[string]any{"repo_path": "missing-repo"}, wantErr: true, wantContain: "sashiko binary not found"},
+		{name: "sashiko_local_scan", args: map[string]any{"repo_path": "missing-repo", "paths": []string{"README.md"}}, wantErr: true, wantContain: "sashiko binary not found"},
+		{name: "sashiko_local_submit", args: map[string]any{"submission_type": "remote", "sha": "deadbeef"}, wantContain: "queued"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text, isErr := callTool(t, tc.name, tc.args)
+			if isErr != tc.wantErr {
+				t.Fatalf("tool %s isError = %v, want %v (text=%s)", tc.name, isErr, tc.wantErr, text)
+			}
+			if !strings.Contains(text, tc.wantContain) {
+				t.Fatalf("tool %s output %q does not contain %q", tc.name, text, tc.wantContain)
+			}
+		})
 	}
 }
 
@@ -339,4 +501,3 @@ func TestSecurityHardening(t *testing.T) {
 		t.Fatal("expected resolveWorkspaceRepo to reject .git gitdir pointer escaping workspace")
 	}
 }
-

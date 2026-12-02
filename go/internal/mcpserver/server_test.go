@@ -243,4 +243,3 @@ func TestHTTPContentTypeAndHostValidation(t *testing.T) {
 		t.Fatalf("expected 403 for non-loopback Host without token, got %d", resp2.StatusCode)
 	}
 }
-
