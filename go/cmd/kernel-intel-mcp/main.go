@@ -57,7 +57,7 @@ func argStrSlice(args map[string]any, k string) []string {
 }
 
 func buildServer(syzbot *SyzbotClient, sashikoRemote *SashikoRemoteClient, sashikoLocal *LocalSashikoConfig, vault *AuthVault) *mcpserver.Server {
-	srv := mcpserver.New("kernel-intel-mcp", "0.6.0")
+	srv := mcpserver.New("kernel-intel-mcp", "0.7.0")
 
 	// 1. syzbot_list_bugs
 	srv.Register(mcpserver.Tool{

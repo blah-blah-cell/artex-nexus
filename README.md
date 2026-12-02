@@ -65,6 +65,7 @@ flowchart TB
 - `fetch` / `build` / `seed-kev` / `doctor`: builds or pulls `cve_kb_med_plus.sqlite.zst` with ETag caching, `SHA256SUMS.txt` verification, and `PRAGMA quick_check`.
 - `scan`: offline lockfile/manifest scanner across 10 formats with SARIF 2.1.0 export and `--fail-on <medium|high|critical>`.
 - `serve`: local web console (`127.0.0.1:8088`, strict CORS allowlist) with CVE/writeup search, SemVer checks, SHA-256 receipt verification, local playbooks, **live syzbot + sashiko.dev browser**, **authorized account sign-in**, and **local Sashiko LLM provider configurator**.
+- `onboard`: interactive or flag-driven customizable setup wizard — selects MCP server profiles (`full`, `core`, `kernel`, `minimal`, or custom `--servers`), auto-wires multiple AI clients (`antigravity`, `claude-desktop`, `claude-code`, `cursor`, `zcode`, `freebuff`), fetches the CVE DB (`full` or fast `kev`), initializes `config/scope.yaml`, and configures `config/sashiko.toml`.
 - `init-antigravity`: one-command Google Antigravity v1 setup — merges all 5 MCP servers into `~/.gemini/{antigravity,config}/mcp_config.json`, installs `.agents/skills/*` into `~/.gemini/skills/`, and writes `config/sashiko.toml` (default `provider = "agy-cli"`).
 - `auth`: CLI sign-in manager for authorized **syzbot** (`syzbot-gcloud`, `syzbot-token`, `syzbot-cookie`) and **sashiko.dev** (`sashiko-request-link`, `sashiko-verify`, `sashiko-mint-token`, `sashiko-token`), storing host-scoped credentials in `data/auth/credentials.json` (`0600`).
 - `sashiko`: configures `config/sashiko.toml` (`agy-cli`, `gemini`, `claude`, `claude-cli`, `openai`, `openai-compatible`, `ollama`, `bedrock`, `vertex`) and checks integrated local Sashiko readiness.
@@ -88,19 +89,47 @@ flowchart TB
 
 Full setup steps, authorized sign-in guides, Sashiko LLM presets, and troubleshooting live in [SETUP.md](SETUP.md).
 
-Clone with submodules (`vendor/ARTEX` and `vendor/sashiko`):
+### 1. Zero-toolchain quick install (recommended — no Rust or Go needed)
+
+Downloads the single self-contained latest release archive for your OS (`linux-x86_64`, `macos-arm64`, or `windows-x86_64`), verifies `SHA256SUMS.txt` before extracting into `~/.artex-nexus`, and launches the guided onboarding wizard:
+
+```bash
+# Linux / macOS (interactive guided setup)
+curl -fsSL https://raw.githubusercontent.com/blah-blah-cell/artex-nexus/main/scripts/quick-install.sh | bash
+
+# Linux / macOS (customizable non-interactive setup)
+curl -fsSL https://raw.githubusercontent.com/blah-blah-cell/artex-nexus/main/scripts/quick-install.sh | bash -s -- \
+  --yes --profile full --clients antigravity,claude-desktop,cursor --db full --provider agy-cli
+```
+
+```powershell
+# Windows PowerShell (interactive guided setup)
+irm https://raw.githubusercontent.com/blah-blah-cell/artex-nexus/main/scripts/quick-install.ps1 | iex
+
+# Windows PowerShell (customizable non-interactive setup)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/blah-blah-cell/artex-nexus/main/scripts/quick-install.ps1))) `
+  -Yes -Profile full -Clients antigravity,claude-desktop,cursor -Db full -Provider agy-cli
+```
+
+Re-run onboarding anytime to add/remove AI clients, switch MCP server profiles (`full`, `core`, `kernel`, `minimal`, or `--servers cve,patch,scope,surface,kernel`), or change the LLM provider:
+
+```bash
+nexus-sync onboard --install-dir ~/.artex-nexus
+# Preview changes without writing:
+nexus-sync onboard --install-dir ~/.artex-nexus --yes --profile kernel --clients claude-code,cursor --dry-run
+```
+
+### 2. Build from source (includes optional integrated local Sashiko & Docker stack)
+
 ```bash
 git clone --recurse-submodules https://github.com/blah-blah-cell/artex-nexus.git
 cd artex-nexus
-```
 
-### One-command install (Antigravity v1 + Local Sashiko)
-```bash
-# Linux / macOS: build all 5 MCPs + local Sashiko + CVE DB + wire Antigravity v1
-./scripts/install.sh --with-sashiko --apply-antigravity
+# Linux / macOS: build all 5 MCPs + local Sashiko + CVE DB + launch onboarding (or --apply-antigravity)
+./scripts/install.sh --with-sashiko --onboard
 
 # Windows PowerShell
-.\scripts\install.ps1 -WithSashiko -ApplyAntigravity
+.\scripts\install.ps1 -WithSashiko -Onboard
 
 # Full Docker Compose stack (Postgres + ARTEX + 5 HTTP MCPs + Web Console)
 ./scripts/install.sh --mode docker      # or .\scripts\install.ps1 -Mode docker
@@ -108,16 +137,16 @@ cd artex-nexus
 
 ### Common commands
 ```bash
-# Wire / refresh Antigravity v1 MCPs, global skills, and Sashiko LLM config (agy-cli default)
-./target/release/nexus-sync init-antigravity --write --global-skills --provider agy-cli
+# Re-run customizable onboarding (profiles, clients, DB mode, scope, Sashiko LLM)
+nexus-sync onboard
 
 # Sign in with authorized accounts (0600 local vault in data/auth/credentials.json)
-./target/release/nexus-sync auth syzbot-gcloud
-./target/release/nexus-sync auth sashiko-request-link --email you@domain.org
-./target/release/nexus-sync auth sashiko-verify --token "<emailed-link-or-token>"
+nexus-sync auth syzbot-gcloud
+nexus-sync auth sashiko-request-link --email you@domain.org
+nexus-sync auth sashiko-verify --token "<emailed-link-or-token>"
 
 # Switch local Sashiko LLM provider anytime (agy-cli | gemini | claude | claude-cli | openai | openai-compatible | ollama)
-./target/release/nexus-sync sashiko configure --provider agy-cli --model gemini-4-argon
+nexus-sync sashiko configure --provider agy-cli --model gemini-4-argon
 
 # Start / check / stop all 5 HTTP MCP servers + local web console (Linux / macOS)
 ./scripts/start-mcps.sh start

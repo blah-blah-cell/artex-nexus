@@ -70,14 +70,18 @@ jobs:
       - name: Package release archive
         shell: bash
         run: |
-          mkdir -p dist/artex-nexus-${{ matrix.target }}
-          cp "target/release/nexus-sync${{ matrix.ext }}" "dist/artex-nexus-${{ matrix.target }}/"
-          cp "target/release/cve-intel-mcp${{ matrix.ext }}" "dist/artex-nexus-${{ matrix.target }}/"
-          cp "go/bin/patch-diff-mcp${{ matrix.ext }}" "dist/artex-nexus-${{ matrix.target }}/"
-          cp "go/bin/scope-guard-mcp${{ matrix.ext }}" "dist/artex-nexus-${{ matrix.target }}/"
-          cp "go/bin/attack-surface-mcp${{ matrix.ext }}" "dist/artex-nexus-${{ matrix.target }}/"
-          cp "go/bin/kernel-intel-mcp${{ matrix.ext }}" "dist/artex-nexus-${{ matrix.target }}/"
-          cp LICENSE THIRD_PARTY_NOTICES.md SECURITY.md "dist/artex-nexus-${{ matrix.target }}/"
+          PKG="dist/artex-nexus-${{ matrix.target }}"
+          mkdir -p "${PKG}/bin" "${PKG}/config" "${PKG}/scripts"
+          cp "target/release/nexus-sync${{ matrix.ext }}" "${PKG}/bin/"
+          cp "target/release/cve-intel-mcp${{ matrix.ext }}" "${PKG}/bin/"
+          cp "go/bin/patch-diff-mcp${{ matrix.ext }}" "${PKG}/bin/"
+          cp "go/bin/scope-guard-mcp${{ matrix.ext }}" "${PKG}/bin/"
+          cp "go/bin/attack-surface-mcp${{ matrix.ext }}" "${PKG}/bin/"
+          cp "go/bin/kernel-intel-mcp${{ matrix.ext }}" "${PKG}/bin/"
+          cp config/scope.example.yaml config/sashiko.example.toml config/mcp.client.example.json "${PKG}/config/"
+          cp -R knowledge skills .agents "${PKG}/"
+          cp scripts/start-mcps.sh "${PKG}/scripts/"
+          cp README.md SETUP.md LICENSE THIRD_PARTY_NOTICES.md SECURITY.md "${PKG}/"
           cd dist
           if [ "${{ matrix.goos }}" = "windows" ]; then
             7z a "artex-nexus-${{ matrix.target }}.zip" "artex-nexus-${{ matrix.target }}"

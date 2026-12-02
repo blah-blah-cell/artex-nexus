@@ -3,6 +3,7 @@ param(
     [string]$Mode = "native",
     [switch]$SkipDb,
     [switch]$WithSashiko,
+    [switch]$Onboard,
     [switch]$ApplyAntigravity,
     [ValidateSet("", "antigravity", "claude", "cursor", "zcode", "freebuff", "artex")]
     [string]$Client = ""
@@ -111,7 +112,11 @@ try {
         Write-Host "[*] Skipping CVE DB fetch (-SkipDb). Run '.\target\release\nexus-sync.exe fetch' before querying."
     }
 
-    if ($ApplyAntigravity) {
+    if ($Onboard) {
+        Write-Host ""
+        Write-Host "[*] Launching ARTEX-Nexus onboarding wizard..."
+        & $syncBin onboard --install-dir $RepoRoot --db skip
+    } elseif ($ApplyAntigravity) {
         Write-Host ""
         Write-Host "[*] Wiring ARTEX-Nexus into Google Antigravity (v1)..."
         & $syncBin init-antigravity --repo-root $RepoRoot --write --global-skills --provider agy-cli
@@ -123,6 +128,7 @@ try {
 
     Write-Host ""
     Write-Host "[+] ARTEX-Nexus native install complete."
+    Write-Host "    - Guided onboarding:    .\target\release\nexus-sync.exe onboard"
     Write-Host "    - Antigravity v1 setup: .\target\release\nexus-sync.exe init-antigravity --write --global-skills --provider agy-cli"
     Write-Host "    - Build local Sashiko:  .\scripts\build-sashiko.ps1"
     Write-Host "    - Print MCP config:     .\target\release\nexus-sync.exe init-mcp --client antigravity"

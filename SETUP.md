@@ -6,12 +6,46 @@ Install, configure, and verify ARTEX-Nexus on Linux, macOS, or Windows (for huma
 
 | Goal | Command | Prerequisites |
 |---|---|---|
-| IDE / CLI agent MCP tools (`stdio`) | `./scripts/install.sh --client claude` (or `.\scripts\install.ps1 -Client claude`) | Rust (`cargo` 1.88+), Go 1.26+ |
-| Full Docker stack (ARTEX + Postgres + 4 HTTP MCPs + Console) | `./scripts/install.sh --mode docker` (or `.\scripts\install.ps1 -Mode docker`) | Docker + `docker compose` |
-| Native HTTP MCPs + local Web Console (`:8088`) | `./scripts/install.sh && ./scripts/start-mcps.sh start` | Rust, Go |
+| **Fastest setup (prebuilt single release + onboarding)** | `curl -fsSL https://raw.githubusercontent.com/blah-blah-cell/artex-nexus/main/scripts/quick-install.sh \| bash` | `curl`, `tar` (no Rust/Go needed) |
+| **Windows fastest setup (prebuilt + onboarding)** | `irm https://raw.githubusercontent.com/blah-blah-cell/artex-nexus/main/scripts/quick-install.ps1 \| iex` | PowerShell 5.1+ / 7+ |
+| Source build + onboarding / local Sashiko | `./scripts/install.sh --with-sashiko --onboard` | Rust (`cargo` 1.96+), Go 1.26+ |
+| Full Docker stack (ARTEX + Postgres + 5 HTTP MCPs + Console) | `./scripts/install.sh --mode docker` (or `.\scripts\install.ps1 -Mode docker`) | Docker + `docker compose` |
+| Native HTTP MCPs + local Web Console (`:8088`) | `./scripts/start-mcps.sh start` (works in both `~/.artex-nexus` and source checkouts) | Installed binaries |
 | Native ARTEX with embedded `/nexus` UI | `./scripts/build-artex-ui.sh` (or `.\scripts\build-artex-ui.ps1`) | Go, Node.js 20+ / npm |
 
-## 1. Clone with submodules
+## 0. Zero-toolchain quick install & customizable onboarding
+
+Every GitHub Release ships a single self-contained archive per OS (`artex-nexus-linux-x86_64.tar.gz`, `artex-nexus-macos-arm64.tar.gz`, `artex-nexus-windows-x86_64.zip`) containing all 6 binaries (`bin/`), starter configs (`config/`), playbooks (`knowledge/`), skills (`skills/`, `.agents/`), and `scripts/start-mcps.sh`, accompanied by `SHA256SUMS.txt` and GitHub build provenance attestations.
+
+```bash
+# Interactive guided onboarding (verifies SHA-256 before unpacking into ~/.artex-nexus)
+curl -fsSL https://raw.githubusercontent.com/blah-blah-cell/artex-nexus/main/scripts/quick-install.sh | bash
+
+# Scriptable non-interactive onboarding with custom profile, clients, DB, and LLM provider
+curl -fsSL https://raw.githubusercontent.com/blah-blah-cell/artex-nexus/main/scripts/quick-install.sh | bash -s -- \
+  --yes \
+  --profile full \
+  --clients antigravity,claude-desktop,cursor \
+  --db full \
+  --provider agy-cli
+```
+
+### `nexus-sync onboard` customization reference
+
+| Flag | Values | Default |
+|---|---|---|
+| `--profile` | `full` (5 MCPs / 35 tools), `core` (4 Web/AppSec MCPs), `kernel` (4 Kernel/CVE MCPs), `minimal` (CVE + Scope) | `full` |
+| `--servers` | Explicit comma-separated override: `cve,patch,scope,surface,kernel` | from `--profile` |
+| `--clients` | `antigravity`, `claude-desktop`, `claude-code`, `cursor`, `zcode`, `freebuff`, `none` | auto-detected on host |
+| `--claude-code-scope` | `user` (`~/.claude.json`) or `project` (`<workspace>/.mcp.json`) | `user` |
+| `--db` | `full` (nightly Medium+ SQLite ~230k CVEs), `kev` (fast CISA KEV starter), `skip` | `full` |
+| `--provider` | `agy-cli`, `gemini`, `claude`, `claude-cli`, `openai`, `openai-compatible`, `ollama`, `skip` | `agy-cli` (when kernel MCP enabled) |
+| `--workspace` | Confined workspace path for `attack-surface-mcp` and `kernel-intel-mcp` | `<install-dir>/workspace` |
+| `--dry-run` / `--json` | Preview without writing client configs or print machine-readable JSON | `false` |
+
+Client configs are always merged atomically (`*.tmp` + rename) so existing unrelated MCP servers and settings are preserved.
+
+## 1. Clone with submodules (for source builds, local Sashiko, or Docker)
 
 ```bash
 git clone --recurse-submodules https://github.com/blah-blah-cell/artex-nexus.git
@@ -24,7 +58,7 @@ If you already cloned without `--recurse-submodules`:
 git submodule update --init --recursive
 ```
 
-## 2. One-command installation
+## 2. Source & Docker installation
 
 ### Linux / macOS
 ```bash

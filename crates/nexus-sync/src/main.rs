@@ -2,6 +2,7 @@ mod bootstrap;
 mod fetch;
 mod ingest;
 mod kernel_intel;
+mod onboard;
 mod scan;
 mod server;
 
@@ -149,6 +150,8 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo_root: PathBuf,
     },
+    /// Interactive or flag-driven customizable onboarding wizard (clients, server profile, CVE DB, scope, Sashiko LLM)
+    Onboard(Box<OnboardArgs>),
     /// One-command Antigravity v1 integration: MCP configs, skills, and local Sashiko LLM config
     InitAntigravity {
         #[arg(long, default_value = ".")]
@@ -345,6 +348,62 @@ enum SashikoCommand {
 }
 
 #[derive(Args)]
+struct OnboardArgs {
+    /// Installation or repository root directory (auto-detects bin/ release layout or source checkout)
+    #[arg(long, default_value = ".")]
+    install_dir: PathBuf,
+    /// Confined workspace directory for attack-surface-mcp and kernel-intel-mcp (default: <install-dir>/workspace)
+    #[arg(long)]
+    workspace: Option<PathBuf>,
+    /// Preset MCP server profile: full (5), core (4), kernel (4), or minimal (2)
+    #[arg(long, value_enum, default_value_t = onboard::OnboardProfile::Full)]
+    profile: onboard::OnboardProfile,
+    /// Explicit comma-separated MCP servers to enable (overrides --profile): cve,patch,scope,surface,kernel
+    #[arg(long, value_delimiter = ',')]
+    servers: Vec<onboard::McpServerKind>,
+    /// AI client(s) to wire automatically (comma-separated): antigravity,claude-desktop,claude-code,cursor,zcode,freebuff,none
+    #[arg(long, value_delimiter = ',')]
+    clients: Vec<onboard::OnboardClient>,
+    /// Where to write Claude Code MCP config when claude-code is selected
+    #[arg(long, value_enum, default_value_t = onboard::ClaudeCodeScope::User)]
+    claude_code_scope: onboard::ClaudeCodeScope,
+    /// CVE database setup mode: full (nightly SQLite), kev (fast CISA KEV starter), or skip
+    #[arg(long, value_enum, default_value_t = onboard::DbSetupMode::Full)]
+    db: onboard::DbSetupMode,
+    /// Force re-downloading or rebuilding the CVE DB even if it already exists
+    #[arg(long)]
+    force_db: bool,
+    #[arg(long, env = "ARTEX_NEXUS_REPO", default_value = DEFAULT_REPO)]
+    db_repo: String,
+    #[arg(long, env = "ARTEX_NEXUS_DB_TAG", default_value = DEFAULT_TAG)]
+    db_tag: String,
+    /// Local Sashiko LLM provider (agy-cli, gemini, claude, claude-cli, openai, openai-compatible, ollama, skip)
+    #[arg(long, env = "SASHIKO_LLM_PROVIDER")]
+    provider: Option<String>,
+    /// Optional LLM model override for config/sashiko.toml
+    #[arg(long, env = "SASHIKO_LLM_MODEL")]
+    model: Option<String>,
+    /// Optional LLM base URL (for openai-compatible / ollama / custom gateways)
+    #[arg(long)]
+    base_url: Option<String>,
+    /// Skip copying .agents/skills/* into ~/.gemini/skills/ when wiring Antigravity
+    #[arg(long)]
+    no_global_skills: bool,
+    /// Skip creating starter config/scope.yaml
+    #[arg(long)]
+    no_scope_init: bool,
+    /// Accept defaults and flag values without interactive prompts
+    #[arg(short = 'y', long)]
+    yes: bool,
+    /// Preview planned changes without writing files or downloading the DB
+    #[arg(long)]
+    dry_run: bool,
+    /// Output machine-readable JSON summary
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
 struct BootstrapArgs {
     #[arg(long, env = "ARTEX_URL", default_value = "http://127.0.0.1:8787")]
     artex_url: String,
@@ -488,68 +547,16 @@ fn cmd_init_mcp(client: McpClientKind, repo_root: &Path) -> Result<()> {
     }
 
     let root = clean_abs_path(repo_root);
-    let ext = if cfg!(windows) { ".exe" } else { "" };
-    let cve_bin = root
-        .join("target")
-        .join("release")
-        .join(format!("cve-intel-mcp{ext}"));
-    let patch_bin = root
-        .join("go")
-        .join("bin")
-        .join(format!("patch-diff-mcp{ext}"));
-    let scope_bin = root
-        .join("go")
-        .join("bin")
-        .join(format!("scope-guard-mcp{ext}"));
-    let surface_bin = root
-        .join("go")
-        .join("bin")
-        .join(format!("attack-surface-mcp{ext}"));
-    let kernel_bin = root
-        .join("go")
-        .join("bin")
-        .join(format!("kernel-intel-mcp{ext}"));
-    let db_path = root.join("data").join("cve_kb_med_plus.sqlite");
-    let cfg_dir = root.join("config");
-    let state_dir = root.join("data").join("receipts");
-    let auth_dir = root.join("data").join("auth");
     let workspace_dir = root.join("workspace");
 
     let output = if client == McpClientKind::Zcode {
         json!({
             "mcp": {
-                "servers": {
-                    "cve-intel-mcp": {
-                        "type": "stdio",
-                        "command": cve_bin,
-                        "args": ["--transport", "stdio", "--db-path", db_path],
-                        "timeoutMs": 30000
-                    },
-                    "patch-diff-mcp": {
-                        "type": "stdio",
-                        "command": patch_bin,
-                        "args": ["--transport", "stdio"],
-                        "timeoutMs": 30000
-                    },
-                    "scope-guard-mcp": {
-                        "type": "stdio",
-                        "command": scope_bin,
-                        "args": ["--transport", "stdio", "--config-dir", cfg_dir, "--state-dir", state_dir],
-                        "timeoutMs": 30000
-                    },
-                    "attack-surface-mcp": {
-                        "type": "stdio",
-                        "command": surface_bin,
-                        "args": ["--transport", "stdio", "--workspace-dir", root],
-                        "timeoutMs": 30000
-                    },
-                    "kernel-intel-mcp": {
-                        "type": "stdio",
-                        "command": kernel_bin,
-                        "args": ["--transport", "stdio", "--config-dir", cfg_dir, "--auth-dir", auth_dir, "--workspace-dir", workspace_dir, "--repo-root", root],
-                        "timeoutMs": 30000
-                    }
-                }
+                "servers": Value::Object(onboard::build_zcode_servers_map(
+                    &root,
+                    &workspace_dir,
+                    &onboard::OnboardProfile::Full.servers(),
+                ))
             }
         })
     } else {
@@ -662,6 +669,29 @@ fn main() -> Result<()> {
         } => scan::cmd_scan(&path, &db, json, sarif.as_deref(), fail_on, max_depth)?,
         Command::Doctor { db } => cmd_doctor(&db)?,
         Command::InitMcp { client, repo_root } => cmd_init_mcp(client, &repo_root)?,
+        Command::Onboard(args) => {
+            let a = *args;
+            let _ = onboard::run_onboard(onboard::OnboardOptions {
+                install_dir: a.install_dir,
+                workspace_dir: a.workspace,
+                profile: a.profile,
+                servers: a.servers,
+                clients: a.clients,
+                claude_code_scope: a.claude_code_scope,
+                db_mode: a.db,
+                force_db: a.force_db,
+                db_repo: a.db_repo,
+                db_tag: a.db_tag,
+                provider: a.provider,
+                model: a.model,
+                base_url: a.base_url,
+                global_skills: !a.no_global_skills,
+                init_scope: !a.no_scope_init,
+                yes: a.yes,
+                dry_run: a.dry_run,
+                json_output: a.json,
+            })?;
+        }
         Command::InitAntigravity {
             repo_root,
             write,

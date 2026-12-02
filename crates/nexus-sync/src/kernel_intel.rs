@@ -16,7 +16,7 @@ const AUTH_VAULT_FILE: &str = "credentials.json";
 const SYZBOT_BASE_URL: &str = "https://syzkaller.appspot.com";
 const SASHIKO_REMOTE_URL: &str = "https://sashiko.dev";
 const SASHIKO_LOCAL_URL: &str = "http://127.0.0.1:8080";
-const USER_AGENT: &str = "artex-nexus-sync/0.6.0";
+const USER_AGENT: &str = "artex-nexus-sync/0.7.0";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyzbotCredential {
@@ -1378,48 +1378,12 @@ pub fn antigravity_mcp_servers_json(repo_root: &Path) -> Value {
     let abs = fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
     let s = abs.to_string_lossy();
     let root = PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s));
-    let ext = if cfg!(windows) { ".exe" } else { "" };
-    let cve_bin = root
-        .join("target/release")
-        .join(format!("cve-intel-mcp{ext}"));
-    let patch_bin = root.join("go/bin").join(format!("patch-diff-mcp{ext}"));
-    let scope_bin = root.join("go/bin").join(format!("scope-guard-mcp{ext}"));
-    let surface_bin = root.join("go/bin").join(format!("attack-surface-mcp{ext}"));
-    let kernel_bin = root.join("go/bin").join(format!("kernel-intel-mcp{ext}"));
-    let db_path = root.join("data/cve_kb_med_plus.sqlite");
-    let cfg_dir = root.join("config");
-    let state_dir = root.join("data/receipts");
-    let auth_dir = root.join("data/auth");
-    let workspace_dir = root.join("workspace");
-
-    json!({
-        "cve-intel-mcp": {
-            "command": cve_bin,
-            "args": ["--transport", "stdio", "--db-path", db_path]
-        },
-        "patch-diff-mcp": {
-            "command": patch_bin,
-            "args": ["--transport", "stdio"]
-        },
-        "scope-guard-mcp": {
-            "command": scope_bin,
-            "args": ["--transport", "stdio", "--config-dir", cfg_dir, "--state-dir", state_dir]
-        },
-        "attack-surface-mcp": {
-            "command": surface_bin,
-            "args": ["--transport", "stdio", "--workspace-dir", workspace_dir]
-        },
-        "kernel-intel-mcp": {
-            "command": kernel_bin,
-            "args": [
-                "--transport", "stdio",
-                "--config-dir", cfg_dir,
-                "--auth-dir", auth_dir,
-                "--workspace-dir", workspace_dir,
-                "--repo-root", root
-            ]
-        }
-    })
+    let ws = root.join("workspace");
+    Value::Object(crate::onboard::build_mcp_servers_map(
+        &root,
+        &ws,
+        &crate::onboard::OnboardProfile::Full.servers(),
+    ))
 }
 
 fn merge_mcp_config_file(path: &Path, servers: &Value) -> Result<()> {
@@ -1471,6 +1435,26 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<usize> {
     Ok(copied)
 }
 
+pub fn install_global_antigravity_skills(repo_root: &Path, home_dir: &Path) -> Result<Vec<String>> {
+    let mut installed = Vec::new();
+    let src_skills = repo_root.join(".agents/skills");
+    if src_skills.is_dir() {
+        let dst_root = home_dir.join(".gemini/skills");
+        fs::create_dir_all(&dst_root)?;
+        for entry in fs::read_dir(&src_skills)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                let name = entry.file_name();
+                let dst = dst_root.join(&name);
+                copy_dir_recursive(&entry.path(), &dst)?;
+                installed.push(name.to_string_lossy().to_string());
+            }
+        }
+        installed.sort();
+    }
+    Ok(installed)
+}
+
 pub fn init_antigravity(
     repo_root: &Path,
     write_config: bool,
@@ -1506,21 +1490,7 @@ pub fn init_antigravity(
         let Some(ref home_dir) = home else {
             bail!("HOME / USERPROFILE not set; cannot locate ~/.gemini/skills/");
         };
-        let src_skills = repo_root.join(".agents/skills");
-        if src_skills.is_dir() {
-            let dst_root = home_dir.join(".gemini/skills");
-            fs::create_dir_all(&dst_root)?;
-            for entry in fs::read_dir(&src_skills)? {
-                let entry = entry?;
-                if entry.file_type()?.is_dir() {
-                    let name = entry.file_name();
-                    let dst = dst_root.join(&name);
-                    copy_dir_recursive(&entry.path(), &dst)?;
-                    global_skills_installed.push(name.to_string_lossy().to_string());
-                }
-            }
-            global_skills_installed.sort();
-        }
+        global_skills_installed = install_global_antigravity_skills(repo_root, home_dir)?;
     }
 
     let sashiko_cfg = write_sashiko_config(

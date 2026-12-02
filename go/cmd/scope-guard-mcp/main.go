@@ -605,7 +605,7 @@ func (g *GuardState) LoadPolicyFile(policyFile, sid string) (ScopePolicy, error)
 }
 
 func buildServer(state *GuardState) *mcpserver.Server {
-	srv := mcpserver.New("scope-guard-mcp", "0.6.0")
+	srv := mcpserver.New("scope-guard-mcp", "0.7.0")
 
 	srv.Register(mcpserver.Tool{
 		Name:        "load_scope_policy",
@@ -904,7 +904,7 @@ func buildServer(state *GuardState) *mcpserver.Server {
 						"tool": map[string]any{
 							"driver": map[string]any{
 								"name":    "artex-nexus-scope-guard",
-								"version": "0.6.0",
+								"version": "0.7.0",
 								"rules":   rules,
 							},
 						},

@@ -4,8 +4,9 @@ Applies to any coding or security agent working in this repository.
 
 ## Setup & Environment Context
 If ARTEX-Nexus is not yet built or configured on this machine, follow [SETUP.md](SETUP.md) or run the one-command installer:
-- Linux / macOS: `./scripts/install.sh` (`--with-sashiko` to build integrated local Sashiko, `--apply-antigravity` to write Antigravity v1 MCPs/skills/config, `--mode docker` for full Docker Compose stack, `--client <antigravity|claude|cursor|zcode|freebuff|artex>` to print MCP config)
-- Windows: `.\scripts\install.ps1` (`-WithSashiko`, `-ApplyAntigravity`, `-Mode docker`, `-Client <...>`)
+- Prebuilt single release + customizable onboarding (no Rust/Go needed): `./scripts/quick-install.sh` (`scripts/quick-install.ps1` on Windows) or `nexus-sync onboard` (`--profile full|core|kernel|minimal`, `--clients antigravity,claude-desktop,claude-code,cursor,zcode,freebuff`, `--db full|kev|skip`, `--provider ...`)
+- Linux / macOS (source/Docker): `./scripts/install.sh` (`--with-sashiko` to build integrated local Sashiko, `--onboard` for guided onboarding, `--apply-antigravity` to write Antigravity v1 MCPs/skills/config, `--mode docker` for full Docker Compose stack, `--client <antigravity|claude|cursor|zcode|freebuff|artex>` to print MCP config)
+- Windows (source/Docker): `.\scripts\install.ps1` (`-WithSashiko`, `-Onboard`, `-ApplyAntigravity`, `-Mode docker`, `-Client <...>`)
 - Build binaries manually: `make build` (outputs `target/release/{nexus-sync,cve-intel-mcp}` and `go/bin/{patch-diff-mcp,scope-guard-mcp,attack-surface-mcp,kernel-intel-mcp}`)
 - Build integrated local Sashiko: `make build-sashiko` (`./scripts/build-sashiko.sh` -> `target/release/sashiko` + `data/sashiko/projects/` + `config/sashiko.toml`)
 - Antigravity v1 quick wire: `./target/release/nexus-sync init-antigravity --write --global-skills --provider agy-cli` (see `GEMINI.md` and `.agents/`)

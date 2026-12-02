@@ -18,7 +18,7 @@ const (
 	defaultSashikoLocalBaseURL = "http://127.0.0.1:8080"
 	maxRemoteBodyBytes         = 4 * 1024 * 1024 // 4 MiB for multi-part patchset/review JSON
 	maxArtifactBytes           = 256 * 1024      // 256 KiB for text artifacts / logs
-	userAgentHeader            = "artex-nexus-kernel-intel/0.6.0"
+	userAgentHeader            = "artex-nexus-kernel-intel/0.7.0"
 )
 
 var (

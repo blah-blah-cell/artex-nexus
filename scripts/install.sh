@@ -6,6 +6,7 @@ MODE="native"
 SKIP_DB=0
 WITH_SASHIKO=0
 APPLY_ANTIGRAVITY=0
+RUN_ONBOARD=0
 CLIENT=""
 
 usage() {
@@ -16,6 +17,7 @@ Options:
   --mode native|docker   Build local binaries (default) or start the Docker Compose stack
   --skip-db              Skip downloading the prebuilt CVE SQLite DB (cve-db-latest)
   --with-sashiko         Also build integrated local Sashiko (vendor/sashiko -> target/release/sashiko)
+  --onboard              Launch the interactive/customizable onboarding wizard after building
   --apply-antigravity    Write all 5 MCPs into ~/.gemini/{antigravity,config}/mcp_config.json and config/sashiko.toml
   --client <name>        Print MCP config JSON for: antigravity|claude|cursor|zcode|freebuff|artex
   -h, --help             Show this help
@@ -34,6 +36,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --with-sashiko)
       WITH_SASHIKO=1
+      shift
+      ;;
+    --onboard)
+      RUN_ONBOARD=1
       shift
       ;;
     --apply-antigravity)
@@ -164,7 +170,11 @@ else
   echo "[*] Skipping CVE DB fetch (--skip-db). Run './target/release/nexus-sync fetch' or 'seed-kev' before querying."
 fi
 
-if [[ "$APPLY_ANTIGRAVITY" -eq 1 ]]; then
+if [[ "$RUN_ONBOARD" -eq 1 ]]; then
+  echo ""
+  echo "[*] Launching ARTEX-Nexus onboarding wizard..."
+  ./target/release/nexus-sync onboard --install-dir "$REPO_ROOT" --db skip
+elif [[ "$APPLY_ANTIGRAVITY" -eq 1 ]]; then
   echo ""
   echo "[*] Wiring ARTEX-Nexus into Google Antigravity (v1)..."
   ./target/release/nexus-sync init-antigravity --repo-root "$REPO_ROOT" --write --global-skills --provider "${SASHIKO_LLM_PROVIDER:-agy-cli}"
@@ -176,6 +186,7 @@ fi
 
 echo ""
 echo "[+] ARTEX-Nexus native install complete."
+echo "    - Guided onboarding:    ./target/release/nexus-sync onboard"
 echo "    - Antigravity v1 setup: ./target/release/nexus-sync init-antigravity --write --global-skills --provider agy-cli"
 echo "    - Build local Sashiko:  ./scripts/build-sashiko.sh (or make build-sashiko)"
 echo "    - Print MCP config:     ./target/release/nexus-sync init-mcp --client antigravity"

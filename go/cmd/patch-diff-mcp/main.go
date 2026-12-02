@@ -298,7 +298,7 @@ func checkHints(file, op, rawLine string, signals *[]securitySignal, truncated *
 }
 
 func buildServer(client *http.Client) *mcpserver.Server {
-	srv := mcpserver.New("patch-diff-mcp", "0.6.0")
+	srv := mcpserver.New("patch-diff-mcp", "0.7.0")
 
 	srv.Register(mcpserver.Tool{
 		Name:        "fetch_cve_patch_diff",
@@ -326,7 +326,7 @@ func buildServer(client *http.Client) *mcpserver.Server {
 			if err != nil {
 				return nil, err
 			}
-			req.Header.Set("User-Agent", "artex-nexus-patch-diff/0.6.0")
+			req.Header.Set("User-Agent", "artex-nexus-patch-diff/0.7.0")
 			req.Header.Set("Accept", accept)
 			if tok := os.Getenv("GITHUB_TOKEN"); tok != "" && isGitHub {
 				req.Header.Set("Authorization", "Bearer "+tok)

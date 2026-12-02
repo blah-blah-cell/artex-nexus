@@ -65,45 +65,59 @@ status_svc() {
   printf "  %-20s %-14s %s (%s)\n" "$name" "$pid_state" "$http_state" "$url"
 }
 
+resolve_bin() {
+  local name="$1"
+  local fallback="$2"
+  if [[ -x "$REPO_ROOT/bin/$name" ]]; then
+    echo "$REPO_ROOT/bin/$name"
+  elif [[ -x "$REPO_ROOT/$fallback" ]]; then
+    echo "$REPO_ROOT/$fallback"
+  else
+    echo "$REPO_ROOT/$fallback"
+  fi
+}
+
 case "$CMD" in
   start)
     mkdir -p "$RUN_DIR" "$LOG_DIR" "$STATE_DIR" "$AUTH_DIR" "$SASHIKO_STATE_DIR" "$WORKSPACE_DIR"
     chmod 700 "$AUTH_DIR" 2>/dev/null || true
-    for bin in \
-      "$REPO_ROOT/target/release/cve-intel-mcp" \
-      "$REPO_ROOT/target/release/nexus-sync" \
-      "$REPO_ROOT/go/bin/patch-diff-mcp" \
-      "$REPO_ROOT/go/bin/scope-guard-mcp" \
-      "$REPO_ROOT/go/bin/attack-surface-mcp" \
-      "$REPO_ROOT/go/bin/kernel-intel-mcp"; do
+
+    CVE_BIN="$(resolve_bin cve-intel-mcp target/release/cve-intel-mcp)"
+    SYNC_BIN="$(resolve_bin nexus-sync target/release/nexus-sync)"
+    PATCH_BIN="$(resolve_bin patch-diff-mcp go/bin/patch-diff-mcp)"
+    SCOPE_BIN="$(resolve_bin scope-guard-mcp go/bin/scope-guard-mcp)"
+    SURFACE_BIN="$(resolve_bin attack-surface-mcp go/bin/attack-surface-mcp)"
+    KERNEL_BIN="$(resolve_bin kernel-intel-mcp go/bin/kernel-intel-mcp)"
+
+    for bin in "$CVE_BIN" "$SYNC_BIN" "$PATCH_BIN" "$SCOPE_BIN" "$SURFACE_BIN" "$KERNEL_BIN"; do
       if [[ ! -x "$bin" ]]; then
-        echo "Missing binary $bin. Run ./scripts/install.sh first." >&2
+        echo "Missing binary $bin. Run ./scripts/quick-install.sh or ./scripts/install.sh first." >&2
         exit 1
       fi
     done
 
-    start_svc cve-intel-mcp "$REPO_ROOT/target/release/cve-intel-mcp" \
+    start_svc cve-intel-mcp "$CVE_BIN" \
       --transport http --host "$HOST" --port 8901 --db-path "$DB_PATH"
-    start_svc patch-diff-mcp "$REPO_ROOT/go/bin/patch-diff-mcp" \
+    start_svc patch-diff-mcp "$PATCH_BIN" \
       -transport http -host "$HOST" -port 8902
 
     scope_args=(-transport http -host "$HOST" -port 8903 -config-dir "$CONFIG_DIR" -state-dir "$STATE_DIR")
     if [[ -n "${SCOPE_DEFAULT_POLICY:-}" ]]; then
       scope_args+=(-default-policy "$SCOPE_DEFAULT_POLICY")
     fi
-    start_svc scope-guard-mcp "$REPO_ROOT/go/bin/scope-guard-mcp" "${scope_args[@]}"
+    start_svc scope-guard-mcp "$SCOPE_BIN" "${scope_args[@]}"
 
-    start_svc attack-surface-mcp "$REPO_ROOT/go/bin/attack-surface-mcp" \
+    start_svc attack-surface-mcp "$SURFACE_BIN" \
       -transport http -host "$HOST" -port 8904 -workspace-dir "$WORKSPACE_DIR"
 
-    start_svc kernel-intel-mcp "$REPO_ROOT/go/bin/kernel-intel-mcp" \
+    start_svc kernel-intel-mcp "$KERNEL_BIN" \
       -transport http -host "$HOST" -port 8905 \
       -config-dir "$CONFIG_DIR" -auth-dir "$AUTH_DIR" \
       -workspace-dir "$WORKSPACE_DIR" -repo-root "$REPO_ROOT" \
       -sashiko-state-dir "$SASHIKO_STATE_DIR"
 
     if [[ -f "$DB_PATH" ]]; then
-      start_svc nexus-console "$REPO_ROOT/target/release/nexus-sync" serve \
+      start_svc nexus-console "$SYNC_BIN" serve \
         --host "$HOST" --port 8088 --db "$DB_PATH" \
         --receipts-dir "$STATE_DIR" --knowledge-dir "$KNOWLEDGE_DIR" \
         --config-dir "$CONFIG_DIR" --auth-dir "$AUTH_DIR" \

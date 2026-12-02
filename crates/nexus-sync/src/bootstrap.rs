@@ -565,7 +565,7 @@ pub fn cmd_bootstrap(cfg: &BootstrapConfig) -> Result<Value> {
                 Some(&token),
                 Some(json!({
                     "template": merged,
-                    "note": "ARTEX-Nexus v0.6.0 bootstrap: 5 MCPs (incl. kernel-intel-mcp), CVE KB, playbooks, parallel fan-out, proxy proof capture"
+                    "note": "ARTEX-Nexus v0.7.0 bootstrap: 5 MCPs (incl. kernel-intel-mcp), CVE KB, playbooks, parallel fan-out, proxy proof capture"
                 })),
             )?;
             if pst != 200 {

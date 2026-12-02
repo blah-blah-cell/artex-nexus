@@ -828,7 +828,7 @@ func extractJSEndpoints(workspaceRoot, targetPath string, maxFiles int) (map[str
 }
 
 func buildServer(workspaceRoot string) *mcpserver.Server {
-	srv := mcpserver.New("attack-surface-mcp", "0.6.0")
+	srv := mcpserver.New("attack-surface-mcp", "0.7.0")
 
 	srv.Register(mcpserver.Tool{
 		Name:        "audit_openapi_spec",
