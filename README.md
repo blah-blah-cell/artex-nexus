@@ -6,7 +6,7 @@
 [![Go](https://img.shields.io/badge/Go-MCP_services-00ADD8?logo=go)](go/)
 [![Trophy Case](https://img.shields.io/badge/CVE_Trophies-Submit_Yours-blueviolet)](TROPHIES.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![M8ven Score](https://m8ven.ai/badge/mcp/blah-blah-cell-artex-nexus-77mfaz?v=4e628846d3d416865dcff9957ca8d424)](https://m8ven.ai/mcp/blah-blah-cell-artex-nexus-77mfaz?s=readme)
+[![M8ven Score](https://m8ven.ai/badge/mcp/blah-blah-cell-artex-nexus-77mfaz)](https://m8ven.ai/mcp/blah-blah-cell-artex-nexus-77mfaz?s=readme)
 
 ARTEX-Nexus packages a local CVE/OSV/writeup SQLite database, five compiled MCP servers (Rust and Go, 35 tools total) including live **syzbot** + **sashiko.dev** intelligence and an integrated local [`sashiko-dev/sashiko`](https://github.com/sashiko-dev/sashiko) review engine, an offline lockfile scanner, first-class **Google Antigravity (v1)** workspace rules/skills/workflows, and [`BaaRai/ARTEX`](https://github.com/BaaRai/ARTEX) integration for authorized security testing and vulnerability research.
 
