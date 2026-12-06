@@ -10,7 +10,7 @@
 
 ARTEX-Nexus packages a local CVE/OSV/writeup SQLite database, five compiled MCP servers (Rust and Go, 35 tools total) including live **syzbot** + **sashiko.dev** intelligence and an integrated local [`sashiko-dev/sashiko`](https://github.com/sashiko-dev/sashiko) review engine, an offline lockfile scanner, first-class **Google Antigravity (v1)** workspace rules/skills/workflows, and [`BaaRai/ARTEX`](https://github.com/BaaRai/ARTEX) integration for authorized security testing and vulnerability research.
 
-Only run this against systems you own or have explicit scope to test. See [SECURITY.md](SECURITY.md).
+Only run this against systems you own or have explicit scope to test.
 
 ## CVE database snapshot (`cve-db-latest`)
 
