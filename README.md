@@ -12,6 +12,8 @@ ARTEX-Nexus packages a local CVE/OSV/writeup SQLite database, five compiled MCP 
 
 Only run this against systems you own or have explicit scope to test.
 
+See the [roadmap](ROADMAP.md) for future work.
+
 ## CVE database snapshot (`cve-db-latest`)
 
 GitHub Actions rebuilds the SQLite database nightly from `CVEProject/cvelistV5`, CISA KEV, FIRST EPSS, `github/advisory-database` (OSV/GHSA), `trickest/cve`, and `nuclei-templates`. Each nightly run checks row counts and `PRAGMA quick_check`, then records upstream commit SHAs in the release notes. Unscored KEV records leave `cvss_score` as `NULL` and set `cvss_severity` to `KEV_UNSCORED`.
