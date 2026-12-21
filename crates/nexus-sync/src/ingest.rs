@@ -1,5 +1,5 @@
-use anyhow::{Context, Result};
-use chrono::Utc;
+use anyhow::{Context, Result, bail};
+use chrono::{Duration as ChronoDuration, Utc};
 use flate2::read::GzDecoder;
 use nexus_common::{
     AffectedProduct, CveRecord, PackageRange, SCHEMA_SQL, SCHEMA_VERSION, WriteupRecord,
@@ -7,6 +7,7 @@ use nexus_common::{
 };
 use rayon::prelude::*;
 use regex::Regex;
+use reqwest::Url;
 use reqwest::blocking::Client;
 use rusqlite::{Connection, params};
 use serde::Deserialize;
@@ -20,11 +21,119 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use walkdir::WalkDir;
 
-const CISA_KEV_URL: &str =
-    "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
-const EPSS_CSV_GZ_URL: &str = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz";
+pub const DEFAULT_SOURCES_CONFIG_PATH: &str = "config/sources.json";
+
+pub const DEFAULT_KEV_SOURCES: &[&str] = &[
+    "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json",
+    "https://cdn.jsdelivr.net/gh/cisagov/kev-data@develop/known_exploited_vulnerabilities.json",
+    "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+];
+
+pub const DEFAULT_EPSS_SOURCES: &[&str] = &[
+    "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz",
+    "https://epss.cyentia.com/epss_scores-current.csv.gz",
+    "https://raw.githubusercontent.com/empiricalsec/epss_scores/main/{year}/epss_scores-{date}.csv.gz",
+];
 
 pub const SYNC_USER_AGENT: &str = concat!("artex-nexus-sync/", env!("CARGO_PKG_VERSION"));
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FeedSourceList {
+    pub sources: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FeedSourcesConfig {
+    #[serde(default = "default_kev_source_list")]
+    pub kev: FeedSourceList,
+    #[serde(default = "default_epss_source_list")]
+    pub epss: FeedSourceList,
+}
+
+fn default_kev_source_list() -> FeedSourceList {
+    FeedSourceList {
+        sources: DEFAULT_KEV_SOURCES.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+fn default_epss_source_list() -> FeedSourceList {
+    FeedSourceList {
+        sources: DEFAULT_EPSS_SOURCES.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+impl Default for FeedSourcesConfig {
+    fn default() -> Self {
+        Self {
+            kev: default_kev_source_list(),
+            epss: default_epss_source_list(),
+        }
+    }
+}
+
+pub fn validate_feed_url(raw: &str) -> Result<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        bail!("feed source URL must not be empty");
+    }
+    let sample = trimmed
+        .replace("{year}", "2026")
+        .replace("{date}", "2026-01-01");
+    let parsed = Url::parse(&sample).with_context(|| format!("invalid feed source URL '{raw}'"))?;
+    match parsed.scheme() {
+        "https" => Ok(()),
+        "http" => {
+            let is_loopback = parsed
+                .host_str()
+                .is_some_and(|h| matches!(h, "localhost" | "127.0.0.1" | "::1" | "[::1]"));
+            if is_loopback {
+                Ok(())
+            } else {
+                bail!("feed source URL must use https:// (got non-loopback http://): '{raw}'")
+            }
+        }
+        other => bail!("unsupported feed source URL scheme '{other}' in '{raw}'"),
+    }
+}
+
+impl FeedSourcesConfig {
+    pub fn validate(&self) -> Result<()> {
+        if self.kev.sources.is_empty() {
+            bail!("sources config 'kev.sources' must contain at least one URL");
+        }
+        if self.epss.sources.is_empty() {
+            bail!("sources config 'epss.sources' must contain at least one URL");
+        }
+        for url in &self.kev.sources {
+            validate_feed_url(url)?;
+        }
+        for url in &self.epss.sources {
+            validate_feed_url(url)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn load_feed_sources(explicit_path: Option<&Path>) -> Result<FeedSourcesConfig> {
+    let path = match explicit_path {
+        Some(p) => p,
+        None => {
+            let default_path = Path::new(DEFAULT_SOURCES_CONFIG_PATH);
+            if default_path.exists() {
+                default_path
+            } else {
+                return Ok(FeedSourcesConfig::default());
+            }
+        }
+    };
+    let text = fs::read_to_string(path)
+        .with_context(|| format!("reading feed sources config {}", path.display()))?;
+    let cfg: FeedSourcesConfig = serde_json::from_str(&text)
+        .with_context(|| format!("parsing feed sources config {}", path.display()))?;
+    cfg.validate()
+        .with_context(|| format!("validating feed sources config {}", path.display()))?;
+    Ok(cfg)
+}
 
 #[derive(Debug, Clone, Deserialize)]
 struct KevFeed {
@@ -87,13 +196,15 @@ pub fn http_client() -> Result<Client> {
         .build()?)
 }
 
-pub fn fetch_kev_map(client: &Client) -> Result<HashMap<String, KevEntry>> {
+fn fetch_kev_from_url(client: &Client, url: &str) -> Result<HashMap<String, KevEntry>> {
     let feed: KevFeed = client
-        .get(CISA_KEV_URL)
+        .get(url)
         .send()
-        .context("fetching CISA KEV catalog")?
-        .error_for_status()?
-        .json()?;
+        .with_context(|| format!("requesting KEV catalog from {url}"))?
+        .error_for_status()
+        .with_context(|| format!("KEV catalog HTTP error from {url}"))?
+        .json()
+        .with_context(|| format!("parsing KEV JSON from {url}"))?;
     let mut map = HashMap::with_capacity(feed.vulnerabilities.len());
     for entry in feed.vulnerabilities {
         let cid = entry.cve_id.trim().to_uppercase();
@@ -101,7 +212,44 @@ pub fn fetch_kev_map(client: &Client) -> Result<HashMap<String, KevEntry>> {
             map.insert(cid, entry);
         }
     }
+    if map.is_empty() {
+        bail!("KEV catalog from {url} contained 0 valid entries");
+    }
     Ok(map)
+}
+
+pub fn fetch_kev_map_from_sources(
+    client: &Client,
+    sources: &[String],
+) -> Result<HashMap<String, KevEntry>> {
+    if sources.is_empty() {
+        bail!("no KEV sources configured");
+    }
+    let mut errors = Vec::new();
+    for raw in sources {
+        let url = raw.trim();
+        if let Err(err) = validate_feed_url(url) {
+            errors.push(format!("{url}: {err}"));
+            continue;
+        }
+        match fetch_kev_from_url(client, url) {
+            Ok(map) => {
+                eprintln!("[+] Loaded KEV catalog ({} entries) from {url}", map.len());
+                return Ok(map);
+            }
+            Err(err) => {
+                eprintln!("[!] KEV source {url} failed ({err:#}); trying next fallback...");
+                errors.push(format!("{url}: {err:#}"));
+            }
+        }
+    }
+    bail!("all KEV sources failed:\n  - {}", errors.join("\n  - "));
+}
+
+#[allow(dead_code)]
+pub fn fetch_kev_map(client: &Client) -> Result<HashMap<String, KevEntry>> {
+    let defaults: Vec<String> = DEFAULT_KEV_SOURCES.iter().map(|s| s.to_string()).collect();
+    fetch_kev_map_from_sources(client, &defaults)
 }
 
 pub fn parse_epss_reader<R: Read>(reader: R) -> Result<HashMap<String, (f64, f64)>> {
@@ -121,13 +269,77 @@ pub fn parse_epss_reader<R: Read>(reader: R) -> Result<HashMap<String, (f64, f64
     Ok(map)
 }
 
-pub fn fetch_epss_map(client: &Client) -> Result<HashMap<String, (f64, f64)>> {
-    let resp = client
-        .get(EPSS_CSV_GZ_URL)
+pub fn expand_epss_source_urls(template: &str) -> Vec<String> {
+    if !template.contains("{date}") && !template.contains("{year}") {
+        return vec![template.to_string()];
+    }
+    let today = Utc::now().date_naive();
+    (0..=2)
+        .map(|offset| {
+            let d = today - ChronoDuration::days(offset);
+            template
+                .replace("{year}", &d.format("%Y").to_string())
+                .replace("{date}", &d.format("%Y-%m-%d").to_string())
+        })
+        .collect()
+}
+
+fn fetch_epss_from_url(client: &Client, url: &str) -> Result<HashMap<String, (f64, f64)>> {
+    let mut resp = client
+        .get(url)
         .send()
-        .context("fetching FIRST EPSS feed")?
-        .error_for_status()?;
-    parse_epss_reader(GzDecoder::new(resp))
+        .with_context(|| format!("requesting EPSS feed from {url}"))?
+        .error_for_status()
+        .with_context(|| format!("EPSS feed HTTP error from {url}"))?;
+    let mut magic = [0u8; 2];
+    let n = resp.read(&mut magic)?;
+    let prefixed = magic[..n].chain(resp);
+    let map = if n == 2 && magic == [0x1f, 0x8b] {
+        parse_epss_reader(GzDecoder::new(prefixed))
+    } else {
+        parse_epss_reader(prefixed)
+    }
+    .with_context(|| format!("parsing EPSS feed from {url}"))?;
+    if map.is_empty() {
+        bail!("EPSS feed from {url} contained 0 valid entries");
+    }
+    Ok(map)
+}
+
+pub fn fetch_epss_map_from_sources(
+    client: &Client,
+    sources: &[String],
+) -> Result<HashMap<String, (f64, f64)>> {
+    if sources.is_empty() {
+        bail!("no EPSS sources configured");
+    }
+    let mut errors = Vec::new();
+    for raw in sources {
+        let trimmed = raw.trim();
+        if let Err(err) = validate_feed_url(trimmed) {
+            errors.push(format!("{trimmed}: {err}"));
+            continue;
+        }
+        for url in expand_epss_source_urls(trimmed) {
+            match fetch_epss_from_url(client, &url) {
+                Ok(map) => {
+                    eprintln!("[+] Loaded EPSS feed ({} entries) from {url}", map.len());
+                    return Ok(map);
+                }
+                Err(err) => {
+                    eprintln!("[!] EPSS source {url} failed ({err:#}); trying next fallback...");
+                    errors.push(format!("{url}: {err:#}"));
+                }
+            }
+        }
+    }
+    bail!("all EPSS sources failed:\n  - {}", errors.join("\n  - "));
+}
+
+#[allow(dead_code)]
+pub fn fetch_epss_map(client: &Client) -> Result<HashMap<String, (f64, f64)>> {
+    let defaults: Vec<String> = DEFAULT_EPSS_SOURCES.iter().map(|s| s.to_string()).collect();
+    fetch_epss_map_from_sources(client, &defaults)
 }
 
 fn extract_cvss(containers: &Value) -> (Option<f64>, String, String, String) {
@@ -1096,10 +1308,11 @@ pub fn compress_zstd(db_path: &Path) -> Result<(PathBuf, String)> {
     Ok((out_path, digest))
 }
 
-pub fn cmd_seed_kev(out: &Path) -> Result<()> {
+pub fn cmd_seed_kev(out: &Path, sources_config: Option<&Path>) -> Result<()> {
+    let sources = load_feed_sources(sources_config)?;
     let client = http_client()?;
-    let kev_map = fetch_kev_map(&client)?;
-    let epss_map = fetch_epss_map(&client)?;
+    let kev_map = fetch_kev_map_from_sources(&client, &sources.kev.sources)?;
+    let epss_map = fetch_epss_map_from_sources(&client, &sources.epss.sources)?;
     let records: Vec<CveRecord> = kev_map
         .iter()
         .map(|(cid, item)| {

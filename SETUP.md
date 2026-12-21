@@ -85,7 +85,7 @@ What the installer does:
 4. In `native` mode: compiles Rust (`target/release/nexus-sync`, `target/release/cve-intel-mcp`) and Go (`go/bin/patch-diff-mcp`, `go/bin/scope-guard-mcp`, `go/bin/attack-surface-mcp`), downloads the prebuilt SQLite database (`cve-db-latest`) with SHA-256 verification, and runs `nexus-sync doctor`.
 5. In `docker` mode: fetches the CVE DB into `./data` and runs `docker compose up -d --build`.
 
-Skip the DB download during offline testing with `--skip-db` (`-SkipDb` on Windows). For a lightweight KEV-only starter DB without downloading the full snapshot, run `nexus-sync seed-kev`.
+Skip the DB download during offline testing with `--skip-db` (`-SkipDb` on Windows). For a lightweight KEV-only starter DB without downloading the full snapshot, run `nexus-sync seed-kev`. KEV and EPSS feed preference order and fallback mirrors are configured in `config/sources.json` (override with `--sources-config` or `NEXUS_SOURCES_CONFIG`).
 
 ## 3. Wire into an IDE or CLI agent (`stdio`)
 

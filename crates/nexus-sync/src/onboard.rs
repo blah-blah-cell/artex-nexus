@@ -728,7 +728,11 @@ pub fn run_onboard_with_home(opts: OnboardOptions, home: Option<&Path>) -> Resul
                 if db_path.is_file() && !opts.force_db {
                     json!({"mode": "kev", "status": "existing", "path": db_path})
                 } else {
-                    ingest::cmd_seed_kev(&db_path)?;
+                    let sources_path = config_dir.join("sources.json");
+                    ingest::cmd_seed_kev(
+                        &db_path,
+                        sources_path.exists().then_some(sources_path.as_path()),
+                    )?;
                     json!({"mode": "kev", "status": "seeded", "path": db_path})
                 }
             }
