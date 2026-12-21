@@ -1,0 +1,33 @@
+{
+  "id": "linux-sec-expert",
+  "name": "Linux Security Expert Skill Pack",
+  "upstream_repo": "blah-blah-cell/artex-nexus",
+  "upstream_url": "https://github.com/blah-blah-cell/artex-nexus/tree/main/integrations/linux-sec-expert",
+  "pinned_ref": "0.7.0",
+  "license": "MIT",
+  "content_license": "MIT",
+  "tier": "skill-pack",
+  "audit_status": "audited",
+  "audit_date": "2026-12-21",
+  "audit_notes": "Original first-party MIT skills bundled inside ARTEX-Nexus for practical Linux security engineering, authorized triage, hardening, binary inspection, network diagnostics, container isolation, and eBPF observability.",
+  "requires_scope": true,
+  "attribution": "Original MIT-licensed ARTEX-Nexus skill pack.",
+  "pack_id": "linux-sec",
+  "skills": [
+    "linux-net-and-pcap",
+    "linux-elf-and-binary-triage",
+    "linux-namespaces-and-containers",
+    "linux-ebpf-and-observability",
+    "linux-dfir-and-hardening"
+  ],
+  "excluded_skills": [],
+  "local_skills_dir": "integrations/linux-sec-expert/skills",
+  "capabilities": [
+    "network-socket-and-pcap-analysis",
+    "elf-binary-hardening-triage",
+    "namespace-seccomp-capability-audit",
+    "strace-perf-bpftrace-observability",
+    "journald-auditd-dfir-hardening"
+  ],
+  "install_hint": "nexus-sync integrations install-pack linux-sec-expert"
+}

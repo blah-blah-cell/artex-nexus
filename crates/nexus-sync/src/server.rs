@@ -713,8 +713,8 @@ fn handle_dashboard_request(
     let full_url = req.uri.clone();
     let (path, qparams) = parse_query_params(&full_url);
 
-    // Require bearer auth on privileged kernel-intel API routes whenever a console/MCP token is configured.
-    if path.starts_with("/api/kernel/")
+    // Require bearer auth on privileged kernel-intel API routes and pack installer whenever a console/MCP token is configured.
+    if (path.starts_with("/api/kernel/") || path == "/api/integrations/install-pack")
         && let Some(expected) = console_auth_token()
         && !bearer_token_ok(&req, &expected)
     {
@@ -733,6 +733,54 @@ fn handle_dashboard_request(
             "/api/kernel/auth/syzbot" | "/api/kernel/auth/sashiko" | "/api/kernel/sashiko/config"
         ) {
             return match handle_kernel_post(path, &req.body, kernel_dirs) {
+                Ok(v) => json_response(200, v, cors),
+                Err(e) => json_response(400, json!({"error": e.to_string()}), cors),
+            };
+        }
+        if path == "/api/integrations/shannon/import" {
+            let res: Result<Value> = (|| {
+                let payload: Value = serde_json::from_slice(&req.body)?;
+                let filename = payload
+                    .get("filename")
+                    .and_then(Value::as_str)
+                    .unwrap_or("uploaded-report.md");
+                let content = payload.get("content").and_then(Value::as_str).unwrap_or("");
+                if content.trim().is_empty() {
+                    anyhow::bail!("report content must not be empty");
+                }
+                let mut report = crate::shannon::parse_shannon_text(filename, content)?;
+                let _ = crate::shannon::enrich_with_cve_db(&mut report, db_path);
+                let sarif = crate::shannon::build_shannon_sarif(&report);
+                Ok(json!({ "report": report, "sarif": sarif }))
+            })();
+            return match res {
+                Ok(v) => json_response(200, v, cors),
+                Err(e) => json_response(400, json!({"error": e.to_string()}), cors),
+            };
+        }
+        if path == "/api/integrations/install-pack" {
+            let res: Result<Value> = (|| {
+                let payload: Value = serde_json::from_slice(&req.body)?;
+                let id = payload
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let dry_run = payload
+                    .get("dry_run")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                // Over HTTP, only install bundled local first-party packs (never accept arbitrary host source_dir).
+                crate::integrations::install_skill_pack(
+                    &kernel_dirs.repo_root,
+                    id,
+                    None,
+                    None,
+                    false,
+                    dry_run,
+                )
+            })();
+            return match res {
                 Ok(v) => json_response(200, v, cors),
                 Err(e) => json_response(400, json!({"error": e.to_string()}), cors),
             };
@@ -769,6 +817,12 @@ fn handle_dashboard_request(
             Ok(v) => json_response(200, v, cors),
             Err(e) => json_response(500, json!({"error": e.to_string()}), cors),
         },
+        "/api/integrations" => {
+            match crate::integrations::list_integrations_json(&kernel_dirs.repo_root) {
+                Ok(v) => json_response(200, v, cors),
+                Err(e) => json_response(500, json!({"error": e.to_string()}), cors),
+            }
+        }
         "/api/kernel/status" => json_response(
             200,
             kernel_overall_status(

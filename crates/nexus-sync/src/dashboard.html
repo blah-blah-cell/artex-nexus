@@ -240,6 +240,27 @@
         </div>
       </div>
     </section>
+
+    <section class="card">
+      <div class="row-top" style="justify-content:space-between;">
+        <div class="section-title" style="margin:0;">Integrations &amp; Skill Pack Shrine (Audited Manifests)</div>
+        <div id="integrationsMeta" class="stats"><span class="pill">Loading integrations...</span></div>
+      </div>
+      <div id="integrationsGrid" class="grid" style="margin-top:12px;"></div>
+      <div class="card" style="background:#0d121c; margin-top:16px;">
+        <div class="section-title" style="margin-top:0;">Shannon Read-Only Report Importer (Secret Redaction + Exploit Stripping + SARIF 2.1.0)</div>
+        <div class="controls" style="margin-bottom:8px;">
+          <input id="shannonFileInput" type="file" accept=".md,.markdown,.json,.txt" />
+          <input id="shannonFilename" type="text" placeholder="Filename (e.g. comprehensive_security_assessment_report.md)" value="comprehensive_security_assessment_report.md" />
+          <button type="button" id="shannonImportBtn">Import &amp; Sanitize</button>
+          <button type="button" id="shannonDlJsonBtn" style="background:#263147;border-color:#263147;">Download JSON</button>
+          <button type="button" id="shannonDlSarifBtn" style="background:#263147;border-color:#263147;">Download SARIF</button>
+        </div>
+        <textarea id="shannonTextarea" rows="6" placeholder="Paste a sanitized Shannon Markdown or JSON report here (never executes Shannon or exploit payloads)..." style="width:100%; background:#0b0f17; color:var(--text); border:1px solid var(--border); border-radius:7px; padding:10px; font-family:ui-monospace, monospace; font-size:12px;"></textarea>
+        <div id="shannonImportMeta" class="meta-row">Load a file or paste a report above to sanitize, cross-reference local CVEs, and export SARIF 2.1.0.</div>
+        <ul id="shannonFindingsList" class="clean" style="margin-top:8px;"></ul>
+      </div>
+    </section>
   </main>
 
   <script>
@@ -662,6 +683,118 @@
       } catch (err) { msg.textContent = "Config error: " + err.message; }
     });
 
+    let lastShannonResult = null;
+
+    function downloadJsonFile(name, obj) {
+      if (!obj) return;
+      const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    async function loadIntegrations() {
+      const meta = document.getElementById("integrationsMeta");
+      const grid = document.getElementById("integrationsGrid");
+      clearNode(meta);
+      clearNode(grid);
+      try {
+        const data = await fetchJson("/api/integrations");
+        meta.appendChild(el("span", "pill", (data.count || 0) + " registered"));
+        (data.integrations || []).forEach(item => {
+          const m = item.manifest || {};
+          const card = el("div", "card");
+          card.style.background = "#0d121c";
+          const top = el("div", "row-top");
+          top.appendChild(el("strong", "", m.name || m.id));
+          top.appendChild(el("span", "badge", m.tier || "adapter"));
+          top.appendChild(el("span", "badge", m.license + (m.content_license ? " / " + m.content_license : "")));
+          top.appendChild(el("span", "badge", m.audit_status || "pending"));
+          if (item.all_installed) top.appendChild(el("span", "badge", "installed"));
+          card.appendChild(top);
+          card.appendChild(el("div", "desc", "Upstream: " + (m.upstream_repo || "") + " @ " + (m.pinned_ref || "")));
+          card.appendChild(el("div", "desc", m.audit_notes || ""));
+          if (Array.isArray(m.skills) && m.skills.length) {
+            card.appendChild(el("div", "meta-row", "Skills (" + (item.installed_skills || []).length + "/" + m.skills.length + " installed): " + m.skills.join(", ")));
+          }
+          if (m.install_hint) {
+            card.appendChild(el("pre", "excerpt", m.install_hint));
+          }
+          if (item.has_local_pack) {
+            const btn = el("button", "", item.all_installed ? "Reinstall Local Pack" : "Install Local Pack");
+            btn.type = "button";
+            btn.style.marginTop = "8px";
+            btn.addEventListener("click", async () => {
+              try {
+                const res = await postJson("/api/integrations/install-pack", { id: m.id });
+                btn.textContent = "Installed (" + (res.installed_count || 0) + ")";
+                loadIntegrations();
+              } catch (err) {
+                btn.textContent = "Error: " + err.message;
+              }
+            });
+            card.appendChild(btn);
+          }
+          grid.appendChild(card);
+        });
+      } catch (err) {
+        meta.appendChild(el("span", "pill", "Error: " + err.message));
+      }
+    }
+
+    document.getElementById("shannonFileInput").addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      document.getElementById("shannonFilename").value = f.name;
+      document.getElementById("shannonTextarea").value = await f.text();
+    });
+
+    document.getElementById("shannonImportBtn").addEventListener("click", async () => {
+      const meta = document.getElementById("shannonImportMeta");
+      const list = document.getElementById("shannonFindingsList");
+      const filename = document.getElementById("shannonFilename").value.trim() || "report.md";
+      const content = document.getElementById("shannonTextarea").value;
+      clearNode(list);
+      meta.textContent = "Sanitizing & cross-referencing...";
+      try {
+        const res = await postJson("/api/integrations/shannon/import", { filename, content });
+        lastShannonResult = res;
+        const r = res.report || {};
+        meta.textContent = "Imported " + (r.total_findings || 0) + " findings (skipped blocked: " + (r.skipped_blocked_findings || 0) + ", exploit blocks stripped: " + (r.total_exploit_blocks_stripped || 0) + ", secrets redacted: " + (r.total_secrets_redacted || 0) + ").";
+        (r.findings || []).forEach(f => {
+          const li = el("li");
+          const top = el("div", "row-top");
+          top.appendChild(el("span", "cve-id", f.id));
+          top.appendChild(el("span", "badge sev-" + (f.severity || "UNKNOWN"), f.severity || "UNKNOWN"));
+          top.appendChild(el("span", "badge", f.status || "imported_unverified"));
+          (f.cwes || []).forEach(c => top.appendChild(el("span", "badge", c)));
+          (f.matched_kb_cves || []).forEach(c => top.appendChild(el("span", "badge kev", c.cve_id + (c.is_kev ? " KEV" : ""))));
+          li.appendChild(top);
+          li.appendChild(el("div", "", f.title || ""));
+          if (f.location) li.appendChild(el("div", "desc", "Location: " + f.location));
+          if (f.overview) li.appendChild(el("div", "desc", f.overview));
+          if (f.remediation) li.appendChild(el("div", "desc", "Remediation: " + f.remediation));
+          list.appendChild(li);
+        });
+      } catch (err) {
+        meta.textContent = "Import error: " + err.message;
+      }
+    });
+
+    document.getElementById("shannonDlJsonBtn").addEventListener("click", () => {
+      if (lastShannonResult && lastShannonResult.report) {
+        downloadJsonFile("shannon-sanitized.json", lastShannonResult.report);
+      }
+    });
+    document.getElementById("shannonDlSarifBtn").addEventListener("click", () => {
+      if (lastShannonResult && lastShannonResult.sarif) {
+        downloadJsonFile("shannon-sanitized.sarif", lastShannonResult.sarif);
+      }
+    });
+
     document.getElementById("searchForm").addEventListener("submit", runSearch);
     document.getElementById("pkgForm").addEventListener("submit", runPkgCheck);
     document.getElementById("syzbotForm").addEventListener("submit", runSyzbotFetch);
@@ -670,6 +803,7 @@
     runSearch();
     loadReceiptsAndPlaybooks();
     loadKernelStatus();
+    loadIntegrations();
   </script>
 </body>
 </html>
