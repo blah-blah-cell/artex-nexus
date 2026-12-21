@@ -1,0 +1,30 @@
+{
+  "id": "shannon",
+  "name": "Shannon (Read-Only Report Importer)",
+  "upstream_repo": "KeygraphHQ/shannon",
+  "upstream_url": "https://github.com/KeygraphHQ/shannon",
+  "pinned_ref": "main (format audited 2026-12-21)",
+  "license": "AGPL-3.0",
+  "content_license": null,
+  "tier": "importer",
+  "audit_status": "audited",
+  "audit_date": "2026-12-21",
+  "audit_notes": "External AGPL-3.0 tool — NO upstream code is vendored or executed by ARTEX-Nexus. Read-only importer parses sanitized Shannon deliverables (comprehensive_security_assessment_report.md, JSON), strips raw exploit blocks, redacts secrets/tokens/cookies, cross-references local CVE KB, and exports JSON/Markdown/SARIF 2.1.0.",
+  "requires_scope": false,
+  "attribution": "Format compatibility only for KeygraphHQ/shannon (AGPL-3.0). Run Shannon separately on authorized targets only.",
+  "pack_id": "shannon",
+  "skills": [
+    "shannon-report-triage"
+  ],
+  "excluded_skills": [],
+  "local_skills_dir": null,
+  "capabilities": [
+    "read-only-markdown-import",
+    "read-only-json-import",
+    "secret-redaction",
+    "exploit-block-stripping",
+    "cve-kb-enrichment",
+    "sarif-2.1.0-export"
+  ],
+  "install_hint": "nexus-sync import shannon --input <report.md> --sarif shannon.sarif"
+}
