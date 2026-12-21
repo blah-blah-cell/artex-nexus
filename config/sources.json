@@ -1,0 +1,16 @@
+{
+  "kev": {
+    "sources": [
+      "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json",
+      "https://cdn.jsdelivr.net/gh/cisagov/kev-data@develop/known_exploited_vulnerabilities.json",
+      "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+    ]
+  },
+  "epss": {
+    "sources": [
+      "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz",
+      "https://epss.cyentia.com/epss_scores-current.csv.gz",
+      "https://raw.githubusercontent.com/empiricalsec/epss_scores/main/{year}/epss_scores-{date}.csv.gz"
+    ]
+  }
+}

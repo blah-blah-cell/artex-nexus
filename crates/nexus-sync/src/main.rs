@@ -69,6 +69,12 @@ enum Command {
         skip_kev: bool,
         #[arg(long)]
         skip_epss: bool,
+        #[arg(
+            long,
+            env = "NEXUS_SOURCES_CONFIG",
+            help = "Path to JSON feed sources preference config (defaults to config/sources.json when present)"
+        )]
+        sources_config: Option<PathBuf>,
         #[arg(long)]
         compress: bool,
     },
@@ -106,6 +112,12 @@ enum Command {
             default_value = "data/cve_kb_med_plus.sqlite"
         )]
         out: PathBuf,
+        #[arg(
+            long,
+            env = "NEXUS_SOURCES_CONFIG",
+            help = "Path to JSON feed sources preference config (defaults to config/sources.json when present)"
+        )]
+        sources_config: Option<PathBuf>,
     },
     /// Scan lockfiles and manifests offline against OSV/GHSA Medium+ CVE ranges
     Scan {
@@ -582,19 +594,25 @@ fn main() -> Result<()> {
             limit,
             skip_kev,
             skip_epss,
+            sources_config,
             compress,
         } => {
             let start = Instant::now();
+            let sources = if !skip_kev || !skip_epss {
+                ingest::load_feed_sources(sources_config.as_deref())?
+            } else {
+                ingest::FeedSourcesConfig::default()
+            };
             let client = ingest::http_client()?;
             let kev_map = if skip_kev {
                 HashMap::new()
             } else {
-                ingest::fetch_kev_map(&client)?
+                ingest::fetch_kev_map_from_sources(&client, &sources.kev.sources)?
             };
             let epss_map = if skip_epss {
                 HashMap::new()
             } else {
-                ingest::fetch_epss_map(&client)?
+                ingest::fetch_epss_map_from_sources(&client, &sources.epss.sources)?
             };
 
             let mut json_paths: Vec<PathBuf> = WalkDir::new(&source_dir)
@@ -658,7 +676,10 @@ fn main() -> Result<()> {
             allow_unverified,
             expected_sha256.as_deref(),
         )?,
-        Command::SeedKev { out } => ingest::cmd_seed_kev(&out)?,
+        Command::SeedKev {
+            out,
+            sources_config,
+        } => ingest::cmd_seed_kev(&out, sources_config.as_deref())?,
         Command::Scan {
             path,
             db,
@@ -1563,5 +1584,119 @@ Test
         assert_eq!(ag["client"], "antigravity-v1");
 
         server.stop();
+    }
+
+    #[test]
+    fn feed_sources_config_and_fallback_fetching_work() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        // Repo's checked-in config/sources.json must parse and validate.
+        let repo_cfg = ingest::load_feed_sources(Some(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../config/sources.json"
+        ))))
+        .unwrap();
+        assert!(repo_cfg.kev.sources.len() >= 2);
+        assert!(repo_cfg.epss.sources.len() >= 2);
+
+        // Reject missing explicit config, empty lists, and non-loopback http://.
+        let dir = tempdir().unwrap();
+        assert!(ingest::load_feed_sources(Some(&dir.path().join("missing.json"))).is_err());
+
+        let bad_empty = dir.path().join("empty.json");
+        fs::write(
+            &bad_empty,
+            r#"{"kev":{"sources":[]},"epss":{"sources":["https://epss.example/feed.csv.gz"]}}"#,
+        )
+        .unwrap();
+        assert!(ingest::load_feed_sources(Some(&bad_empty)).is_err());
+
+        let bad_http = dir.path().join("http.json");
+        fs::write(&bad_http, r#"{"kev":{"sources":["http://example.com/kev.json"]},"epss":{"sources":["https://epss.example/feed.csv.gz"]}}"#).unwrap();
+        assert!(ingest::load_feed_sources(Some(&bad_http)).is_err());
+
+        // Date template expansion yields 3 descending candidate URLs.
+        let expanded = ingest::expand_epss_source_urls(
+            "https://raw.githubusercontent.com/empiricalsec/epss_scores/main/{year}/epss_scores-{date}.csv.gz",
+        );
+        assert_eq!(expanded.len(), 3);
+        assert!(!expanded[0].contains("{year}") && !expanded[0].contains("{date}"));
+        assert_ne!(expanded[0], expanded[1]);
+
+        // Local mock HTTP server testing KEV fallback (403 -> empty -> valid)
+        // and EPSS fallback (404 -> gzipped CSV, plus plain CSV).
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let mut gz_buf = Vec::new();
+        {
+            let mut enc =
+                flate2::write::GzEncoder::new(&mut gz_buf, flate2::Compression::default());
+            enc.write_all(b"#model_version:v4,score_date:2026-12-20\ncve,epss,percentile\nCVE-2026-9999,0.75,0.99\n")
+                .unwrap();
+            enc.finish().unwrap();
+        }
+
+        let handle = thread::spawn(move || {
+            for _ in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut req_buf = [0u8; 2048];
+                let n = stream.read(&mut req_buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&req_buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let (status, ctype, body): (&str, &str, Vec<u8>) = match path {
+                    "/kev-403" => ("403 Forbidden", "text/plain", b"blocked".to_vec()),
+                    "/kev-empty" => (
+                        "200 OK",
+                        "application/json",
+                        br#"{"vulnerabilities":[]}"#.to_vec(),
+                    ),
+                    "/kev-ok" => (
+                        "200 OK",
+                        "application/json",
+                        br#"{"vulnerabilities":[{"cveID":"CVE-2026-9999","vendorProject":"Acme","product":"Box","vulnerabilityName":"Test KEV"}]}"#.to_vec(),
+                    ),
+                    "/epss-404" => ("404 Not Found", "text/plain", b"missing".to_vec()),
+                    "/epss-gz" => ("200 OK", "application/gzip", gz_buf.clone()),
+                    _ => ("404 Not Found", "text/plain", b"unknown".to_vec()),
+                };
+                let header = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(header.as_bytes()).unwrap();
+                stream.write_all(&body).unwrap();
+            }
+        });
+
+        let client = Client::new();
+        let kev = ingest::fetch_kev_map_from_sources(
+            &client,
+            &[
+                format!("http://{addr}/kev-403"),
+                format!("http://{addr}/kev-empty"),
+                format!("http://{addr}/kev-ok"),
+            ],
+        )
+        .unwrap();
+        assert!(kev.contains_key("CVE-2026-9999"));
+
+        let epss = ingest::fetch_epss_map_from_sources(
+            &client,
+            &[
+                format!("http://{addr}/epss-404"),
+                format!("http://{addr}/epss-gz"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(epss.get("CVE-2026-9999"), Some(&(0.75, 0.99)));
+
+        handle.join().unwrap();
     }
 }
