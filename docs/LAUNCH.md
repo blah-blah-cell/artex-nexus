@@ -3,10 +3,10 @@
 Drafts for the first public launch. Post one place at a time and answer comments for the first few hours. Use real demo output only. Do not promise a CVE, a bounty, or that the tool finds zero-days automatically.
 
 Before posting:
-- Tag the next release (for example `v0.8.0`) after the README changes are pushed.
-- Add a short screen recording or GIF of the local web console and one agent tool call. Keep it under 30 seconds.
-- Confirm `curl ... quick-install.sh | bash` works on a clean machine.
-- Check the rules of each community before posting. Some subreddits limit self-promotion.
+- [x] Tag the next release (`v0.8.0`) after the README changes are pushed. Release: https://github.com/blah-blah-cell/artex-nexus/releases/tag/v0.8.0
+- [x] Add a short screen recording or GIF of the local web console (`docs/demo-console.gif`, 10 seconds). The agent tool call is not in the GIF yet.
+- [ ] Confirm `curl ... quick-install.sh | bash` works on a clean Linux or macOS machine. The `v0.8.0` archive download, SHA-256 check, and extraction passed for the Linux and Windows archives, and the Windows binary passed `nexus-sync doctor`.
+- [ ] Check the rules of each community before posting. Some subreddits limit self-promotion.
 
 ## Show HN
 
