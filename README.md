@@ -8,17 +8,77 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![M8ven Score](https://m8ven.ai/badge/mcp/blah-blah-cell-artex-nexus-77mfaz)](https://m8ven.ai/mcp/blah-blah-cell-artex-nexus-77mfaz?s=readme)
 
+**Local CVE intelligence and kernel research tools for AI agents.** Ask your agent which packages are vulnerable, pull the patch diff, check scope, and save a verifiable receipt without sending your research data to a hosted service.
+
 ARTEX-Nexus packages a local CVE/OSV/writeup SQLite database, five compiled MCP servers (Rust and Go, 35 tools total) including live **syzbot** + **sashiko.dev** intelligence and an integrated local [`sashiko-dev/sashiko`](https://github.com/sashiko-dev/sashiko) review engine, an offline lockfile scanner, first-class **Google Antigravity (v1)** workspace rules/skills/workflows, and [`BaaRai/ARTEX`](https://github.com/BaaRai/ARTEX) integration for authorized security testing and vulnerability research.
 
 Only run this against systems you own or have explicit scope to test.
 
-See the [roadmap](ROADMAP.md) for future work.
+## See it in action
+
+Scan a single `package.json` dependency (`lodash@4.17.20`) offline against the local database:
+
+```console
+$ nexus-sync scan --path package.json
+Offline SBOM scan: 1 manifests (max_depth=16), 1 deps checked, 4 Medium+ vulns, 0 skipped unpinned/unresolved, 0 unparseable deps, 0 unverifiable ranges (22.42 ms)
+  [HIGH | CVSS 8.1 | KEV=false] package.json lodash@4.17.20 (npm) -> fix: 4.18.0 | CVE-2026-4800 (GHSA-r5fr-rjxr-66jc)
+  [HIGH | CVSS 7.2 | KEV=false] package.json lodash@4.17.20 (npm) -> fix: 4.17.21 | CVE-2021-23337 (GHSA-35jh-r3h4-6jhm)
+  [MEDIUM | CVSS 6.9 | KEV=false] package.json lodash@4.17.20 (npm) -> fix: 4.17.23 | CVE-2025-13465 (GHSA-xxjr-mmjv-4gpg)
+  [MEDIUM | CVSS 5.3 | KEV=false] package.json lodash@4.17.20 (npm) -> fix: 4.17.21 | CVE-2020-28500 (GHSA-29mw-wpgm-hmr9)
+```
+
+Check the local knowledge base the same way (selected fields shown):
+
+```console
+$ nexus-sync doctor
+{
+  "status": "healthy",
+  "schema_version": 2,
+  "total_cves": 228783,
+  "total_packages": 43267,
+  "total_writeups": 1058113,
+  "writeups_with_text": 21879,
+  "kev_count": 1794,
+  "quick_check": "ok"
+}
+```
+
+The counts above come from the nightly `cve-db-latest` snapshot at the time of writing. Run `nexus-sync serve` to open the local web console at `http://127.0.0.1:8088`, or ask your agent questions like:
+
+> "Scan this repo for Medium+ dependency CVEs. Show the fixed version and whether each one is in CISA KEV."
+
+## Try it in 60 seconds
+
+No Rust or Go needed. The quick installer verifies `SHA256SUMS.txt`, unpacks into `~/.artex-nexus`, and starts onboarding.
+
+```bash
+# Linux / macOS — guided setup
+curl -fsSL https://raw.githubusercontent.com/blah-blah-cell/artex-nexus/main/scripts/quick-install.sh | bash
+
+# Linux / macOS — fast starter using the small CISA KEV database
+curl -fsSL https://raw.githubusercontent.com/blah-blah-cell/artex-nexus/main/scripts/quick-install.sh | bash -s -- \
+  --yes --profile core --db kev
+```
+
+```powershell
+# Windows PowerShell — guided setup
+irm https://raw.githubusercontent.com/blah-blah-cell/artex-nexus/main/scripts/quick-install.ps1 | iex
+```
+
+Full flags, client options, and troubleshooting live in [SETUP.md](SETUP.md).
+
+## Why ARTEX-Nexus
+
+- **Local-first CVE intelligence.** 228k+ Medium+ CVEs, 43k+ tracked packages, 1M+ writeup rows, CISA KEV, FIRST EPSS, OSV/GHSA version ranges, and CWE playbooks in one SQLite file. Query it through MCP tools or the web console without a hosted API key.
+- **Kernel and patch research loop.** Live syzbot and sashiko.dev feeds, GitHub/GitLab commit and PR diffs, and an integrated local Sashiko review engine for kernel and OSS code.
+- **Evidence you can verify.** Scope allowlists and a SHA-256 hash-chained receipt ledger for authorized testing, plus report export.
+- **Works with the agent you already use.** stdio and HTTP MCP, with one-command onboarding for Antigravity, Claude, Cursor, Freebuff, and ZCode.
+
+See the [roadmap](ROADMAP.md) for future work and [CONTRIBUTING.md](CONTRIBUTING.md) for ways to help.
 
 ## CVE database snapshot (`cve-db-latest`)
 
-GitHub Actions rebuilds the SQLite database nightly from `CVEProject/cvelistV5`, CISA KEV, FIRST EPSS, `github/advisory-database` (OSV/GHSA), `trickest/cve`, and `nuclei-templates`. Each nightly run checks row counts and `PRAGMA quick_check`, then records upstream commit SHAs in the release notes. Unscored KEV records leave `cvss_score` as `NULL` and set `cvss_severity` to `KEV_UNSCORED`.
-
-Run `nexus-sync doctor` (or the `get_kb_stats` MCP tool) against your downloaded database to inspect live counts for Medium+ CVEs, CISA KEV entries, writeup excerpts (`writeups_fts`), and OSV/GHSA package version ranges.
+GitHub Actions rebuilds the SQLite database nightly from `CVEProject/cvelistV5`, CISA KEV, FIRST EPSS, `github/advisory-database` (OSV/GHSA), `trickest/cve`, and `nuclei-templates`. Each nightly run checks row counts and `PRAGMA quick_check`, then records upstream commit SHAs in the release notes. Unscored KEV records leave `cvss_score` as `NULL` and set `cvss_severity` to `KEV_UNSCORED`. Run `nexus-sync doctor` (or the `get_kb_stats` MCP tool) against your downloaded database to inspect live counts.
 
 ## Layout
 
@@ -87,7 +147,7 @@ flowchart TB
 - **`GEMINI.md` + `.agents/{rules,skills,workflows}`**: native Antigravity workspace rules (`artex-nexus-core.md`, `kernel-intel-syzbot-sashiko.md`, `antigravity-subagent-routing.md`), slash-command workflows (`/syzbot-triage`, `/sashiko-review`, `/kernel-hunt`, `/antigravity-setup`), all 12 ARTEX-Nexus skills, plus 4 integrated Antigravity default agent skills (`env-setup`, `github-security-ops`, `subagent-orchestration`, `interactive-security-briefing`).
 - **`ui-overlay/` + `scripts/build-artex-ui.{sh,ps1}`**: embeds `/nexus` into `BaaRai/ARTEX` without modifying `vendor/ARTEX`, now including a dedicated **Kernel Intel (Syzbot & Sashiko)** tab alongside agent routing, CVE/SemVer lookups, and receipt verification.
 
-## Quick start
+## Install options
 
 Full setup steps, authorized sign-in guides, Sashiko LLM presets, and troubleshooting live in [SETUP.md](SETUP.md).
 
