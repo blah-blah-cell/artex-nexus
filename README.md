@@ -43,7 +43,13 @@ $ nexus-sync doctor
 }
 ```
 
-The counts above come from the nightly `cve-db-latest` snapshot at the time of writing. Run `nexus-sync serve` to open the local web console at `http://127.0.0.1:8088`, or ask your agent questions like:
+The counts above come from the nightly `cve-db-latest` snapshot at the time of writing.
+
+The local web console (`nexus-sync serve` at `http://127.0.0.1:8088`) searches the same database and checks package versions offline:
+
+![ARTEX-Nexus local web console: search lodash CVEs, open CVE-2025-13465, and check lodash 4.17.15](docs/demo-console.gif)
+
+Or ask your agent questions like:
 
 > "Scan this repo for Medium+ dependency CVEs. Show the fixed version and whether each one is in CISA KEV."
 

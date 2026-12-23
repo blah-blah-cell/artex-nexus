@@ -81,7 +81,7 @@ jobs:
           cp config/scope.example.yaml config/sashiko.example.toml config/mcp.client.example.json "${PKG}/config/"
           cp -R knowledge skills .agents "${PKG}/"
           cp scripts/start-mcps.sh "${PKG}/scripts/"
-          cp README.md SETUP.md LICENSE THIRD_PARTY_NOTICES.md SECURITY.md "${PKG}/"
+          cp README.md SETUP.md LICENSE THIRD_PARTY_NOTICES.md "${PKG}/"
           cd dist
           if [ "${{ matrix.goos }}" = "windows" ]; then
             7z a "artex-nexus-${{ matrix.target }}.zip" "artex-nexus-${{ matrix.target }}"

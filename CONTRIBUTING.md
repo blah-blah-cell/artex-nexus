@@ -2,6 +2,7 @@
 
 ## Ways to contribute
 
+- Pick a [good first issue](https://github.com/blah-blah-cell/artex-nexus/labels/good%20first%20issue) for a small, scoped task.
 - Report a disclosed CVE or vulnerability found with ARTEX-Nexus in [TROPHIES.md](TROPHIES.md) once patched or publicly disclosed.
 - Add or refine CWE playbooks in `knowledge/playbooks/` or skill playbooks in `skills/*/SKILL.md`.
 - Improve the Rust workspace (`crates/nexus-sync`, `crates/cve-intel-mcp`, `crates/nexus-common`) or the Go MCP services (`go/cmd/`, `go/internal/`).
