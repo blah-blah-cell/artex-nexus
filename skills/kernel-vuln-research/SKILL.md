@@ -18,6 +18,10 @@ Follow this disciplined pipeline when auditing Linux kernel subsystems, QEMU, GC
 4. **Trace end-to-end & attempt falsification**:
    - Map untrusted input (syscall, ioctl, netlink, packet, guest MMIO, file image) -> entry point -> lock/refcount/trust boundary -> memory safety or privilege sink -> impact.
    - Actively try to disprove the bug (check `CAP_NET_ADMIN` / `CONFIG_*` gates, RCU grace periods, refcount invariants, and sanitizers).
-5. **Confirm & record**:
-   - Reproduce minimally in an authorized VM/lab (e.g., syz/C repro under KASAN/KCSAN) and log a hash-chained receipt with `scope-guard-mcp:record_evidence_receipt`.
-   - Export a disclosure-ready report via `scope-guard-mcp:export_report` and follow `knowledge/templates/cve-disclosure-template.md` with a minimal fix patch and regression test.
+5. **Confirm, self-audit & record**:
+   - Load `skills/kernel-patch-hygiene/SKILL.md` before writing any patch or disclosure email.
+   - Verify live `v7.4`/mainline source and deduplicate against `cve_kb_med_plus.sqlite`, `git log`, and `lore.kernel.org` (never fake empty `lore` checks).
+   - Reproduce minimally in an authorized VM/lab (KASAN/KCSAN/KUnit) and log a hash-chained receipt with `scope-guard-mcp:record_evidence_receipt`.
+   - Keep severity honest (NULL derefs, single-bit reads, and leaks are High ~7.5 DoS, not Critical 9.0+).
+   - Self-audit the patch for dead code, ordering bugs, debug-macro UAF windows, lock inversion, and mixed-flag regressions, then generate **real** `git format-patch` files (LF-only, `git am` round-trip verified) with real full-name `Signed-off-by:`.
+   - Export a disclosure-ready report via `scope-guard-mcp:export_report` and follow `knowledge/templates/cve-disclosure-template.md`.

@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { safeHttpUrl, type KernelStatus, type SashikoItem, type SyzbotBugSummary } from "../types";
+import { PatchHygieneCard } from "./patch-hygiene-card";
 
 interface KernelIntelTabProps {
   nexusUrl: string;
@@ -488,6 +489,8 @@ export function KernelIntelTab({ nexusUrl }: KernelIntelTabProps) {
           </CardContent>
         </Card>
       </div>
+
+      <PatchHygieneCard />
     </div>
   );
 }
