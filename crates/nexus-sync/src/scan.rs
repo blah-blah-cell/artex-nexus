@@ -658,3 +658,85 @@ pub fn cmd_scan(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{build_sarif_report, severity_rank};
+    use serde_json::json;
+
+    fn finding(severity: &str, is_kev: bool) -> serde_json::Value {
+        json!({
+            "file": "package-lock.json",
+            "ecosystem": "npm",
+            "package": "example",
+            "installed": "1.0.0",
+            "fixed": "1.0.1",
+            "cve_id": "CVE-2026-0001",
+            "advisory_id": "GHSA-0000-0000-0001",
+            "cvss_score": 7.5,
+            "severity": severity,
+            "is_kev": is_kev,
+            "epss_score": 0.2,
+            "title": "Example vulnerability"
+        })
+    }
+
+    #[test]
+    fn severity_rank_matches_fail_on_thresholds() {
+        let medium = severity_rank("MEDIUM", false);
+        let high = severity_rank("HIGH", false);
+        let critical = severity_rank("CRITICAL", false);
+        let kev_unscored = severity_rank("KEV_UNSCORED", false);
+        let kev_without_severity = severity_rank("UNKNOWN", true);
+
+        assert!(high >= 2);
+        assert!(high >= 1);
+        assert!(high < 3);
+        assert!(medium >= 1);
+        assert!(medium < 2);
+        assert!(critical >= 3);
+        assert_eq!(kev_unscored, high);
+        assert_eq!(kev_without_severity, high);
+    }
+
+    #[test]
+    fn sarif_levels_map_severity_and_kev_findings() {
+        let findings = [
+            finding("HIGH", false),
+            finding("CRITICAL", false),
+            finding("KEV_UNSCORED", false),
+            finding("LOW", true),
+            finding("MEDIUM", false),
+        ];
+        let sarif = build_sarif_report(&findings);
+        let levels: Vec<&str> = sarif["runs"][0]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|result| result["level"].as_str().unwrap())
+            .collect();
+
+        assert_eq!(levels, vec!["error", "error", "error", "error", "warning"]);
+    }
+
+    #[test]
+    fn sarif_deduplicates_rules_by_cve_id() {
+        let mut first = finding("HIGH", false);
+        first["cve_id"] = json!("CVE-2026-0001");
+        let mut second = finding("MEDIUM", false);
+        second["cve_id"] = json!("CVE-2026-0001");
+        let mut third = finding("LOW", false);
+        third["cve_id"] = json!("CVE-2026-0002");
+
+        let sarif = build_sarif_report(&[first, second, third]);
+        let rules = sarif["runs"][0]["tool"]["driver"]["rules"]
+            .as_array()
+            .unwrap();
+        let results = sarif["runs"][0]["results"].as_array().unwrap();
+
+        assert_eq!(rules.len(), 2);
+        assert_eq!(results.len(), 3);
+        assert_eq!(rules[0]["id"], "CVE-2026-0001");
+        assert_eq!(rules[1]["id"], "CVE-2026-0002");
+    }
+}
