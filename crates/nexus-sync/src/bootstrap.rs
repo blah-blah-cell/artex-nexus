@@ -105,10 +105,12 @@ You operate inside **ARTEX-Nexus** with five compiled Streamable HTTP MCP server
    - Integrated local Sashiko tools: `sashiko_local_status`, `sashiko_configure_llm` (`agy-cli`, `gemini`, `claude`, `claude-cli`, `openai`, `openai-compatible`, `ollama`), `sashiko_local_review`, `sashiko_local_scan`, `sashiko_local_submit`.
    - Use whenever auditing Linux kernel, QEMU, GCC, Zephyr, LLVM, or systems code, triaging syzbot crash reports/reproducers, or reviewing upstream patchsets.
 
-### Local Playbooks, Templates & Offline DB
+### Local Playbooks, Templates, Offline DB & Integrations
 - Playbooks: `{knowledge_dir}/playbooks/cwe-top-patterns.md`, `{knowledge_dir}/playbooks/web-and-api-audit.md`, `{knowledge_dir}/playbooks/kernel-syzbot-sashiko.md`
 - Disclosure template: `{knowledge_dir}/templates/cve-disclosure-template.md`
-- Offline CVE DB: `{data_dir}/cve_kb_med_plus.sqlite` (CLI: `nexus-sync`)"#,
+- Offline CVE DB: `{data_dir}/cve_kb_med_plus.sqlite` (CLI: `nexus-sync`; local API helper: `http://127.0.0.1:8088`)
+- Optional integrations (CLI-only, no MCP tool yet): `nexus-sync import shannon --input <report.md> --sarif shannon.sarif` (read-only Shannon importer), `nexus-sync scan --path <dir> --sarif out.sarif --fail-on <medium|high|critical>`, and `nexus-sync integrations install-pack linux-sec-expert` (Linux DFIR/ELF/eBPF/net/namespace skill pack).
+- Kernel patch gate: **always** load `kernel-patch-hygiene` before drafting any Linux kernel patch or maintainer email (dynamic KASAN/KUnit first, real `git format-patch` with `-c core.autocrlf=false`, LF-only + `git am` verify, self-audit, reply in original thread, never Cc `cve@kernel.org`)."#,
         config_dir = cfg.config_dir,
         knowledge_dir = cfg.knowledge_dir,
         data_dir = cfg.data_dir,
@@ -138,7 +140,7 @@ You operate inside **ARTEX-Nexus** with five compiled Streamable HTTP MCP server
         "mainagent" | "auto" => format!(
             r#"
 ### ARTEX-Nexus Manager & Operations Directives
-- You are the operator-facing Manager/Ops interface for **ARTEX-Nexus**. You have full visibility into all 5 MCP servers (`cve-intel-mcp`, `patch-diff-mcp`, `scope-guard-mcp`, `attack-surface-mcp`, `kernel-intel-mcp`) and all 12 ARTEX-Nexus skills (including `syzbot-crash-triage`, `sashiko-patch-review`, `kernel-vuln-research`, `antigravity-nexus-ops`, and `smart-api-fuzzing`).
+- You are the operator-facing Manager/Ops interface for **ARTEX-Nexus**. You have full visibility into all 5 MCP servers (`cve-intel-mcp`, `patch-diff-mcp`, `scope-guard-mcp`, `attack-surface-mcp`, `kernel-intel-mcp`) and all 14 ARTEX-Nexus skills (including `kernel-patch-hygiene`, `shannon-report-triage`, `syzbot-crash-triage`, `sashiko-patch-review`, `kernel-vuln-research`, `antigravity-nexus-ops`, and `smart-api-fuzzing`).
 - When asked about CVEs, package versions, scope allowlists, evidence receipts, live syzbot crashes, sashiko.dev reviews/bugs, or local Sashiko LLM config, query the MCP tools directly via `SearchExtraTools` + `ExecuteExtraTool` rather than guessing.
 - When steering active tasks, remind the planner to fan out parallel intents across all workers and verify proof traffic is captured through `{proxy_url}`."#,
             proxy_url = cfg.proxy_url,
@@ -231,10 +233,12 @@ pub fn cmd_bootstrap(cfg: &BootstrapConfig) -> Result<Value> {
         "cve-variant-analysis",
         "defensive-remediation",
         "evidence-based-triage",
+        "kernel-patch-hygiene",
         "kernel-vuln-research",
         "patch-diff-auditing",
         "sashiko-patch-review",
         "scope-disciplined-recon",
+        "shannon-report-triage",
         "smart-api-fuzzing",
         "spa-js-endpoint-hunting",
         "syzbot-crash-triage",
@@ -242,6 +246,7 @@ pub fn cmd_bootstrap(cfg: &BootstrapConfig) -> Result<Value> {
     let reporter_skills = vec![
         "evidence-based-triage",
         "defensive-remediation",
+        "kernel-patch-hygiene",
         "syzbot-crash-triage",
     ];
     let endpoints = mcp_endpoints(cfg);
