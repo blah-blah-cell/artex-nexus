@@ -87,9 +87,9 @@ pub fn build_role_context(role: &str, cfg: &BootstrapConfig) -> Option<String> {
 ## ARTEX-Nexus Platform Context, MCP Servers & Knowledge Base
 You operate inside **ARTEX-Nexus** with five compiled Streamable HTTP MCP servers attached as deferred tools. ARTEX withholds MCP schemas until queried, so **explicitly call `SearchExtraTools` and `ExecuteExtraTool`** instead of guessing in raw shell:
 
-1. **`cve-intel-mcp`** (offline SQLite dual-FTS5 KB of Medium+ CVEs, CISA KEVs, GHSA/OSV writeups, and OSV SemVer ranges; call `get_kb_stats` for live counts):
-   - Tools: `search_cves`, `search_writeups`, `get_cve_details`, `match_product_cves`, `check_package_version`, `scan_dependencies`, `list_cwe_writeups`, `whats_new`, `get_kb_stats`.
-   - Call whenever you fingerprint any product, framework, JS/Go/Python/Java package version, or CWE class.
+1. **`cve-intel-mcp`** (offline SQLite dual-FTS5 KB of Medium+ CVEs, CISA KEVs, GHSA/OSV writeups, OSV SemVer ranges, plus safe `nexus-sync` wrapper tools; call `get_kb_stats` for live counts):
+   - Tools: `search_cves`, `search_writeups`, `get_cve_details`, `match_product_cves`, `check_package_version`, `scan_dependencies`, `scan_project_lockfiles`, `import_shannon_report`, `manage_integrations`, `list_cwe_writeups`, `whats_new`, `get_kb_stats`.
+   - Call whenever you fingerprint any product, framework, JS/Go/Python/Java package version, lockfile (with SARIF / `--fail-on`), Shannon report, integration skill pack, or CWE class.
 2. **`patch-diff-mcp`** (SSRF-hardened commit/PR diff analyzer):
    - Tools: `fetch_cve_patch_diff`, `extract_diff_hunks`.
    - Use to inspect upstream security fix commits and hunt sibling variants.
@@ -109,7 +109,7 @@ You operate inside **ARTEX-Nexus** with five compiled Streamable HTTP MCP server
 - Playbooks: `{knowledge_dir}/playbooks/cwe-top-patterns.md`, `{knowledge_dir}/playbooks/web-and-api-audit.md`, `{knowledge_dir}/playbooks/kernel-syzbot-sashiko.md`
 - Disclosure template: `{knowledge_dir}/templates/cve-disclosure-template.md`
 - Offline CVE DB: `{data_dir}/cve_kb_med_plus.sqlite` (CLI: `nexus-sync`; local API helper: `http://127.0.0.1:8088`)
-- Optional integrations (CLI-only, no MCP tool yet): `nexus-sync import shannon --input <report.md> --sarif shannon.sarif` (read-only Shannon importer), `nexus-sync scan --path <dir> --sarif out.sarif --fail-on <medium|high|critical>`, and `nexus-sync integrations install-pack linux-sec-expert` (Linux DFIR/ELF/eBPF/net/namespace skill pack).
+- Integrations & scanning via `cve-intel-mcp` (preferred) or CLI: `import_shannon_report` (`nexus-sync import shannon --input <report.md> --sarif shannon.sarif`), `scan_project_lockfiles` (`nexus-sync scan --path <dir> --sarif out.sarif --fail-on <medium|high|critical>`), and `manage_integrations` (`nexus-sync integrations install-pack linux-sec-expert`).
 - Kernel patch gate: **always** load `kernel-patch-hygiene` before drafting any Linux kernel patch or maintainer email (dynamic KASAN/KUnit first, real `git format-patch` with `-c core.autocrlf=false`, LF-only + `git am` verify, self-audit, reply in original thread, never Cc `cve@kernel.org`)."#,
         config_dir = cfg.config_dir,
         knowledge_dir = cfg.knowledge_dir,

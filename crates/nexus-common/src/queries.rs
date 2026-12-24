@@ -52,6 +52,10 @@ impl CachedDb {
         }
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn connection(&mut self) -> Result<(&Connection, u32)> {
         let cur_stamp = read_file_stamp(&self.path);
         let stale = self.conn.is_none() || self.stamp != cur_stamp;

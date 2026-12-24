@@ -10,7 +10,7 @@
 
 **Local CVE intelligence and kernel research tools for AI agents.** Ask your agent which packages are vulnerable, pull the patch diff, check scope, and save a verifiable receipt without sending your research data to a hosted service.
 
-ARTEX-Nexus packages a local CVE/OSV/writeup SQLite database, five compiled MCP servers (Rust and Go, 35 tools total) including live **syzbot** + **sashiko.dev** intelligence and an integrated local [`sashiko-dev/sashiko`](https://github.com/sashiko-dev/sashiko) review engine, an offline lockfile scanner, first-class **Google Antigravity (v1)** workspace rules/skills/workflows, and [`BaaRai/ARTEX`](https://github.com/BaaRai/ARTEX) integration for authorized security testing and vulnerability research.
+ARTEX-Nexus packages a local CVE/OSV/writeup SQLite database, five compiled MCP servers (Rust and Go, 38 tools total) including live **syzbot** + **sashiko.dev** intelligence and an integrated local [`sashiko-dev/sashiko`](https://github.com/sashiko-dev/sashiko) review engine, an offline lockfile scanner, first-class **Google Antigravity (v1)** workspace rules/skills/workflows, and [`BaaRai/ARTEX`](https://github.com/BaaRai/ARTEX) integration for authorized security testing and vulnerability research.
 
 Only run this against systems you own or have explicit scope to test.
 
@@ -95,7 +95,7 @@ flowchart TB
 
     subgraph Rust["Rust Workspace + Integrated Sashiko"]
         SYNC["nexus-sync\nDB builder, fetcher, SBOM scanner, web UI, auth/sashiko CLI, Antigravity init"]
-        CVE["cve-intel-mcp (:8901)\n9 tools: FTS5 CVEs, writeups, OSV SemVer, CWEs"]
+        CVE["cve-intel-mcp (:8901)\n12 tools: FTS5 CVEs, writeups, OSV SemVer, CWEs, Shannon/scan/packs"]
         SASHIKO["Local Sashiko (vendor/sashiko -> target/release/sashiko)\nMulti-stage kernel/OSS review + scan (agy-cli / API LLMs)"]
     end
 
@@ -139,8 +139,8 @@ flowchart TB
 - `sashiko`: configures `config/sashiko.toml` (`agy-cli`, `gemini`, `claude`, `claude-cli`, `openai`, `openai-compatible`, `ollama`, `bedrock`, `vertex`) and checks integrated local Sashiko readiness.
 - `bootstrap`: configures a running ARTEX instance with all 5 HTTP MCP servers, all 14 skills, updated V3 role prompts, `traffic_capture` + `agent_traffic_binding`, turn caps, and optional proxy header rewrite rules.
 
-### MCP servers (stdio + HTTP `/mcp`, 35 tools total)
-- `cve-intel-mcp` (`:8901`, Rust, 9 tools): `search_cves`, `search_writeups`, `get_cve_details`, `match_product_cves`, `check_package_version`, `scan_dependencies`, `list_cwe_writeups`, `whats_new`, `get_kb_stats`.
+### MCP servers (stdio + HTTP `/mcp`, 38 tools total)
+- `cve-intel-mcp` (`:8901`, Rust, 12 tools): `search_cves`, `search_writeups`, `get_cve_details`, `match_product_cves`, `check_package_version`, `scan_dependencies`, `list_cwe_writeups`, `whats_new`, `get_kb_stats`, `import_shannon_report`, `scan_project_lockfiles`, `manage_integrations`.
 - `patch-diff-mcp` (`:8902`, Go, 2 tools): `fetch_cve_patch_diff`, `extract_diff_hunks`.
 - `scope-guard-mcp` (`:8903`, Go, 6 tools): `load_scope_policy`, `check_target_in_scope`, `list_in_scope_assets`, `record_evidence_receipt`, `verify_ledger_chain`, `export_report`.
 - `attack-surface-mcp` (`:8904`, Go, 4 tools): `audit_openapi_spec`, `scan_source_sinks`, `inspect_jwt_and_headers`, `extract_js_endpoints`.
