@@ -45,9 +45,9 @@ $ nexus-sync doctor
 
 The counts above come from the nightly `cve-db-latest` snapshot at the time of writing.
 
-The local web console (`nexus-sync serve` at `http://127.0.0.1:8088`) searches the same database and checks package versions offline:
+The optional lightweight local helper (`nexus-sync serve` at `http://127.0.0.1:8088`) exposes the API and offline search; the primary console is the original **`BaaRai/ARTEX` web UI** extended via `ui-overlay/` with `/nexus` tabs (CVE/SemVer lookup, Kernel Intel, Scope Ledger, and the Patch Hygiene & Disclosure Gate):
 
-![ARTEX-Nexus local web console: search lodash CVEs, open CVE-2025-13465, and check lodash 4.17.15](docs/demo-console.gif)
+![ARTEX-Nexus local console helper: search lodash CVEs, open CVE-2025-13465, and check lodash 4.17.15](docs/demo-console.gif)
 
 Or ask your agent questions like:
 
@@ -137,7 +137,7 @@ flowchart TB
 - `init-antigravity`: one-command Google Antigravity v1 setup — merges all 5 MCP servers into `~/.gemini/{antigravity,config}/mcp_config.json`, installs `.agents/skills/*` into `~/.gemini/skills/`, and writes `config/sashiko.toml` (default `provider = "agy-cli"`).
 - `auth`: CLI sign-in manager for authorized **syzbot** (`syzbot-gcloud`, `syzbot-token`, `syzbot-cookie`) and **sashiko.dev** (`sashiko-request-link`, `sashiko-verify`, `sashiko-mint-token`, `sashiko-token`), storing host-scoped credentials in `data/auth/credentials.json` (`0600`).
 - `sashiko`: configures `config/sashiko.toml` (`agy-cli`, `gemini`, `claude`, `claude-cli`, `openai`, `openai-compatible`, `ollama`, `bedrock`, `vertex`) and checks integrated local Sashiko readiness.
-- `bootstrap`: configures a running ARTEX instance with all 5 HTTP MCP servers, all 12 skills, updated V3 role prompts, `traffic_capture` + `agent_traffic_binding`, turn caps, and optional proxy header rewrite rules.
+- `bootstrap`: configures a running ARTEX instance with all 5 HTTP MCP servers, all 14 skills, updated V3 role prompts, `traffic_capture` + `agent_traffic_binding`, turn caps, and optional proxy header rewrite rules.
 
 ### MCP servers (stdio + HTTP `/mcp`, 35 tools total)
 - `cve-intel-mcp` (`:8901`, Rust, 9 tools): `search_cves`, `search_writeups`, `get_cve_details`, `match_product_cves`, `check_package_version`, `scan_dependencies`, `list_cwe_writeups`, `whats_new`, `get_kb_stats`.
@@ -149,9 +149,9 @@ flowchart TB
   - **Sashiko.dev live fetch & auth**: `sashiko_list_patchsets`, `sashiko_get_review`, `sashiko_list_bugs`, `sashiko_get_bug`, `sashiko_auth`.
   - **Integrated local Sashiko (`vendor/sashiko`)**: `sashiko_local_status`, `sashiko_configure_llm`, `sashiko_local_review`, `sashiko_local_scan`, `sashiko_local_submit`.
 
-### Google Antigravity v1 Integration, UI overlay & Skills
-- **`GEMINI.md` + `.agents/{rules,skills,workflows}`**: native Antigravity workspace rules (`artex-nexus-core.md`, `kernel-intel-syzbot-sashiko.md`, `antigravity-subagent-routing.md`), slash-command workflows (`/syzbot-triage`, `/sashiko-review`, `/kernel-hunt`, `/antigravity-setup`), all 12 ARTEX-Nexus skills, plus 4 integrated Antigravity default agent skills (`env-setup`, `github-security-ops`, `subagent-orchestration`, `interactive-security-briefing`).
-- **`ui-overlay/` + `scripts/build-artex-ui.{sh,ps1}`**: embeds `/nexus` into `BaaRai/ARTEX` without modifying `vendor/ARTEX`, now including a dedicated **Kernel Intel (Syzbot & Sashiko)** tab alongside agent routing, CVE/SemVer lookups, and receipt verification.
+### Google Antigravity v1 Integration, Vendor UI Overlay & Skills
+- **`GEMINI.md` + `.agents/{rules,skills,workflows}`**: native Antigravity workspace rules (`artex-nexus-core.md`, `kernel-intel-syzbot-sashiko.md`, `antigravity-subagent-routing.md`), slash-command workflows (`/syzbot-triage`, `/sashiko-review`, `/kernel-hunt`, `/antigravity-setup`), all 14 ARTEX-Nexus skills (including `kernel-patch-hygiene` for real `git format-patch` verification, self-audits, and upstream disclosure hygiene), plus 4 integrated Antigravity default agent skills (`env-setup`, `github-security-ops`, `subagent-orchestration`, `interactive-security-briefing`).
+- **`ui-overlay/` + `scripts/build-artex-ui.{sh,ps1}`**: keeps the **original `BaaRai/ARTEX` vendor UI** intact (no separate custom replacement UI) and overlays `/nexus` tabs — **Kernel Intel (Syzbot & Sashiko)**, **Patch Hygiene & Disclosure Gate** (8-item persistent checklist + copy buttons), agent routing, CVE/SemVer lookups, and receipt verification — without mutating `vendor/ARTEX`.
 
 ## Install options
 
@@ -216,10 +216,26 @@ nexus-sync auth sashiko-verify --token "<emailed-link-or-token>"
 # Switch local Sashiko LLM provider anytime (agy-cli | gemini | claude | claude-cli | openai | openai-compatible | ollama)
 nexus-sync sashiko configure --provider agy-cli --model gemini-4-argon
 
-# Start / check / stop all 5 HTTP MCP servers + local web console (Linux / macOS)
+# Start / check / stop all 5 HTTP MCP servers + local helper API (Linux / macOS)
 ./scripts/start-mcps.sh start
 ./scripts/start-mcps.sh status
 ```
+
+## Verify it works
+
+Mirrors [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+
+```bash
+# Rust workspace (includes nexus-sync --fail-on & SARIF unit tests)
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+
+# Go MCP services (with race detector)
+cd go && go vet ./... && go test -race ./...
+```
+
+Prebuilt release binaries (`v0.8.0`: `linux-x86_64`, `macos-arm64`, `windows-x86_64`, and `SHA256SUMS.txt`) are published on the [Releases page](https://github.com/blah-blah-cell/artex-nexus/releases).
 
 ## Found a bug with this?
 
