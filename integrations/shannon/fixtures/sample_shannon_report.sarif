@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Shannon",
+          "informationUri": "https://github.com/KeygraphHQ/shannon",
+          "rules": [
+            {
+              "id": "shannon/injection",
+              "name": "Injection",
+              "shortDescription": { "text": "Injection" }
+            }
+          ]
+        }
+      },
+      "automationDetails": {
+        "id": "shannon/synthetic/sample-app"
+      },
+      "results": [
+        {
+          "ruleId": "shannon/injection",
+          "level": "error",
+          "message": {
+            "text": "SQL Injection in synthetic download handler. Unbound query parameter reaches database call (CVE-2025-12345).",
+            "markdown": "**SQL Injection in synthetic download handler**\n\nAuthorization: Token synthetic_token_value_12345\n\n```bash\n# redacted diagnostic block\n```"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "api/routes/download.go" },
+                "region": { "startLine": 25, "startColumn": 2 }
+              },
+              "message": { "text": "Validated SAST source location (CWE-89)" }
+            }
+          ],
+          "webRequest": {
+            "method": "GET",
+            "target": "http://localhost:8080/api/download/{id}"
+          }
+        }
+      ]
+    }
+  ]
+}
