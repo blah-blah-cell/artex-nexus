@@ -39,6 +39,98 @@ fn pom_regexes() -> &'static PomRegexes {
 pub struct ParsedManifest {
     pub deps: Vec<(String, String, String)>,
     pub skipped_unpinned: usize,
+    pub parse_error: Option<String>,
+}
+
+/// Strip `//` line comments, `/* ... */` block comments, and trailing commas
+/// outside JSON string literals so JSONC files like `bun.lock` can be parsed
+/// with `serde_json` without adding a dependency.
+fn strip_jsonc(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut no_comments = String::with_capacity(input.len());
+    let mut i = 0;
+    let mut in_str = false;
+    let mut escape = false;
+
+    while i < bytes.len() {
+        let ch = bytes[i] as char;
+        if in_str {
+            no_comments.push(ch);
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_str = true;
+            no_comments.push(ch);
+            i += 1;
+        } else if ch == '/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if ch == '/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    no_comments.push('\n');
+                }
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+        } else {
+            // Handle multi-byte UTF-8 safely by advancing by char length
+            let slice = &input[i..];
+            if let Some(c) = slice.chars().next() {
+                no_comments.push(c);
+                i += c.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
+
+    // Remove trailing commas immediately before `}` or `]` outside strings.
+    let mut out = String::with_capacity(no_comments.len());
+    let chars: Vec<char> = no_comments.chars().collect();
+    let mut in_str = false;
+    let mut escape = false;
+    for idx in 0..chars.len() {
+        let c = chars[idx];
+        if in_str {
+            out.push(c);
+            if escape {
+                escape = false;
+            } else if c == '\\' {
+                escape = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            out.push(c);
+        } else if c == ',' {
+            let mut j = idx + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len() && (chars[j] == '}' || chars[j] == ']') {
+                continue;
+            }
+            out.push(c);
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn collect_v1_npm_deps(
@@ -91,15 +183,21 @@ fn resolve_pom_prop(val: &str, props: &HashMap<String, String>) -> Option<String
 
 pub fn parse_manifest_file(path: &Path) -> ParsedManifest {
     let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let Ok(raw) = fs::read_to_string(path) else {
-        return ParsedManifest::default();
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            return ParsedManifest {
+                parse_error: Some(format!("failed to read file: {e}")),
+                ..ParsedManifest::default()
+            };
+        }
     };
     let raw = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
     let mut out = ParsedManifest::default();
 
     match fname {
-        "package-lock.json" => {
-            if let Ok(v) = serde_json::from_str::<Value>(raw) {
+        "package-lock.json" => match serde_json::from_str::<Value>(raw) {
+            Ok(v) => {
                 if let Some(pkgs) = v.get("packages").and_then(Value::as_object) {
                     for (k, val) in pkgs {
                         if let Some(ver) = val.get("version").and_then(Value::as_str)
@@ -122,9 +220,12 @@ pub fn parse_manifest_file(path: &Path) -> ParsedManifest {
                     collect_v1_npm_deps(dmap, &mut out.deps);
                 }
             }
-        }
-        "package.json" => {
-            if let Ok(v) = serde_json::from_str::<Value>(raw) {
+            Err(e) => {
+                out.parse_error = Some(format!("invalid JSON: {e}"));
+            }
+        },
+        "package.json" => match serde_json::from_str::<Value>(raw) {
+            Ok(v) => {
                 for key in ["dependencies", "devDependencies"] {
                     if let Some(map) = v.get(key).and_then(Value::as_object) {
                         for (name, ver) in map {
@@ -141,6 +242,50 @@ pub fn parse_manifest_file(path: &Path) -> ParsedManifest {
                             }
                         }
                     }
+                }
+            }
+            Err(e) => {
+                out.parse_error = Some(format!("invalid JSON: {e}"));
+            }
+        },
+        "bun.lock" => {
+            let clean = strip_jsonc(raw);
+            match serde_json::from_str::<Value>(&clean) {
+                Ok(v) => {
+                    if let Some(pkgs) = v.get("packages").and_then(Value::as_object) {
+                        for val in pkgs.values() {
+                            if let Some(spec) = val
+                                .as_array()
+                                .and_then(|arr| arr.first())
+                                .and_then(Value::as_str)
+                            {
+                                let off = usize::from(spec.starts_with('@'));
+                                if spec.len() > off
+                                    && let Some(at_pos) = spec[off..].find('@')
+                                {
+                                    let name = &spec[..off + at_pos];
+                                    let ver = &spec[off + at_pos + 1..];
+                                    if !name.is_empty()
+                                        && ver.chars().next().is_some_and(|c| c.is_ascii_digit())
+                                        && ParsedVersion::parse(ver).is_some()
+                                    {
+                                        out.deps.push((
+                                            "npm".to_string(),
+                                            name.to_string(),
+                                            ver.to_string(),
+                                        ));
+                                    } else {
+                                        out.skipped_unpinned += 1;
+                                    }
+                                } else {
+                                    out.skipped_unpinned += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    out.parse_error = Some(format!("invalid JSONC: {e}"));
                 }
             }
         }
@@ -230,7 +375,7 @@ pub fn parse_manifest_file(path: &Path) -> ParsedManifest {
                 }
             }
         }
-        "poetry.lock" => {
+        "poetry.lock" | "uv.lock" => {
             let mut cur_name = String::new();
             for line in raw.lines() {
                 let l = line.trim();
@@ -319,8 +464,8 @@ pub fn parse_manifest_file(path: &Path) -> ParsedManifest {
                 }
             }
         }
-        "composer.lock" => {
-            if let Ok(v) = serde_json::from_str::<Value>(raw) {
+        "composer.lock" => match serde_json::from_str::<Value>(raw) {
+            Ok(v) => {
                 for key in ["packages", "packages-dev"] {
                     if let Some(arr) = v.get(key).and_then(Value::as_array) {
                         for pkg in arr {
@@ -338,7 +483,10 @@ pub fn parse_manifest_file(path: &Path) -> ParsedManifest {
                     }
                 }
             }
-        }
+            Err(e) => {
+                out.parse_error = Some(format!("invalid JSON: {e}"));
+            }
+        },
         "pom.xml" => {
             let props = parse_pom_properties(raw);
             let re = pom_regexes();
@@ -513,8 +661,10 @@ pub fn cmd_scan(
                                 | "package.json"
                                 | "yarn.lock"
                                 | "pnpm-lock.yaml"
+                                | "bun.lock"
                                 | "requirements.txt"
                                 | "poetry.lock"
+                                | "uv.lock"
                                 | "go.mod"
                                 | "Cargo.lock"
                                 | "composer.lock"
@@ -532,10 +682,16 @@ pub fn cmd_scan(
     let mut skipped_unpinned = 0usize;
     let mut unparseable_deps = 0usize;
     let mut unverifiable_ranges = 0usize;
+    let mut unparseable_manifests: Vec<(String, String)> = Vec::new();
 
     for file in &targets {
         let rel_file = rel_manifest_uri(path, file);
         let parsed = parse_manifest_file(file);
+        if let Some(err) = parsed.parse_error {
+            eprintln!("[!] Warning: failed to parse {rel_file}: {err}");
+            unparseable_manifests.push((rel_file.clone(), err));
+            continue;
+        }
         skipped_unpinned += parsed.skipped_unpinned;
         let mut seen_in_file = HashSet::new();
 
@@ -590,6 +746,11 @@ pub fn cmd_scan(
         "max_depth": depth_limit,
         "dependencies_checked": deps_checked,
         "skipped_unpinned_or_unresolved": skipped_unpinned,
+        "unparseable_manifests": unparseable_manifests.len(),
+        "unparseable_manifest_files": unparseable_manifests
+            .iter()
+            .map(|(f, e)| json!({ "file": f, "error": e }))
+            .collect::<Vec<_>>(),
         "unparseable_dependencies": unparseable_deps,
         "unverifiable_ranges": unverifiable_ranges,
         "vulnerabilities_found": findings.len(),
@@ -601,16 +762,20 @@ pub fn cmd_scan(
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
-            "Offline SBOM scan: {} manifests (max_depth={}), {} deps checked, {} Medium+ vulns, {} skipped unpinned/unresolved, {} unparseable deps, {} unverifiable ranges ({:.2} ms)",
+            "Offline SBOM scan: {} manifests (max_depth={}), {} deps checked, {} Medium+ vulns, {} skipped unpinned/unresolved, {} unparseable manifests, {} unparseable deps, {} unverifiable ranges ({:.2} ms)",
             targets.len(),
             depth_limit,
             deps_checked,
             findings.len(),
             skipped_unpinned,
+            unparseable_manifests.len(),
             unparseable_deps,
             unverifiable_ranges,
             start.elapsed().as_secs_f64() * 1000.0
         );
+        for (file, err) in &unparseable_manifests {
+            println!("  [WARN] unparseable manifest: {file} ({err})");
+        }
         for f in &findings {
             let fixed = f["fixed"].as_str().unwrap_or("");
             let last_aff = f["last_affected"].as_str().unwrap_or("");

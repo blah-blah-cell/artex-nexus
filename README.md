@@ -131,7 +131,7 @@ flowchart TB
 
 ### `nexus-sync` (`crates/nexus-sync`)
 - `fetch` / `build` / `seed-kev` / `doctor`: builds or pulls `cve_kb_med_plus.sqlite.zst` with ETag caching, `SHA256SUMS.txt` verification, and `PRAGMA quick_check`.
-- `scan`: offline lockfile/manifest scanner across 10 formats with SARIF 2.1.0 export and `--fail-on <medium|high|critical>`.
+- `scan`: offline lockfile/manifest scanner across 12 formats with SARIF 2.1.0 export and `--fail-on <medium|high|critical>`.
 - `serve`: local web console (`127.0.0.1:8088`, strict CORS allowlist) with CVE/writeup search, SemVer checks, SHA-256 receipt verification, local playbooks, **live syzbot + sashiko.dev browser**, **authorized account sign-in**, and **local Sashiko LLM provider configurator**.
 - `onboard`: interactive or flag-driven customizable setup wizard — selects MCP server profiles (`full`, `core`, `kernel`, `minimal`, or custom `--servers`), auto-wires multiple AI clients (`antigravity`, `claude-desktop`, `claude-code`, `cursor`, `zcode`, `freebuff`), fetches the CVE DB (`full` or fast `kev`), initializes `config/scope.yaml`, and configures `config/sashiko.toml`.
 - `init-antigravity`: one-command Google Antigravity v1 setup — merges all 5 MCP servers into `~/.gemini/{antigravity,config}/mcp_config.json`, installs `.agents/skills/*` into `~/.gemini/skills/`, and writes `config/sashiko.toml` (default `provider = "agy-cli"`).

@@ -126,7 +126,7 @@ enum Command {
         #[arg(
             long,
             default_value = ".",
-            help = "Target directory or lockfile (10 formats)"
+            help = "Target directory or lockfile (12 formats)"
         )]
         path: PathBuf,
         #[arg(
@@ -1270,6 +1270,49 @@ mod tests {
                 "0.6.2".to_string()
             )]
         );
+
+        // Issue #4: uv.lock parses [[package]] blocks, normalizes names, skips editable packages without version.
+        let uv_lock = dir.path().join("uv.lock");
+        fs::write(
+            &uv_lock,
+            "version = 1\n\n[[package]]\nname = \"Flask_Login\"\nversion = \"0.6.2\"\n\n[[package]]\nname = \"my_local_pkg\"\nsource = { editable = \".\" }\n",
+        )
+        .unwrap();
+        let uv_parsed = scan::parse_manifest_file(&uv_lock);
+        assert!(uv_parsed.parse_error.is_none());
+        assert_eq!(
+            uv_parsed.deps,
+            vec![(
+                "PyPI".to_string(),
+                "flask-login".to_string(),
+                "0.6.2".to_string()
+            )]
+        );
+
+        // Issue #5: text bun.lock (JSONC comments + trailing commas + scoped package + workspace entry).
+        let bun_lock = dir.path().join("bun.lock");
+        fs::write(
+            &bun_lock,
+            "{\n  // Bun text lockfile\n  \"lockfileVersion\": 1,\n  \"packages\": {\n    \"lodash\": [\"lodash@4.17.20\", \"\", {}, \"sha512-abc\",],\n    \"@scope/pkg\": [\"@scope/pkg@1.2.3\", \"\", {},], /* trailing comma */\n    \"local-ws\": [\"local-ws@workspace:packages/ws\"],\n  },\n}\n",
+        )
+        .unwrap();
+        let bun_parsed = scan::parse_manifest_file(&bun_lock);
+        assert!(bun_parsed.parse_error.is_none());
+        assert_eq!(
+            bun_parsed.deps,
+            vec![("@scope/pkg", "1.2.3"), ("lodash", "4.17.20"),]
+                .into_iter()
+                .map(|(n, v)| ("npm".to_string(), n.to_string(), v.to_string()))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(bun_parsed.skipped_unpinned, 1);
+
+        // Issue #6: invalid package.json records parse_error instead of silently returning zero deps.
+        let bad_pkg = dir.path().join("package.json");
+        fs::write(&bad_pkg, "{ invalid json").unwrap();
+        let bad_parsed = scan::parse_manifest_file(&bad_pkg);
+        assert!(bad_parsed.parse_error.is_some());
+        assert!(bad_parsed.deps.is_empty());
 
         // fetch repo/tag validation rejects traversal/injection.
         assert!(fetch::validate_repo_and_tag("org/repo", "cve-db-latest").is_ok());
