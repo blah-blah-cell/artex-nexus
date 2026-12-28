@@ -288,7 +288,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ImportCommand {
-    /// Import a sanitized KeygraphHQ/shannon Markdown or JSON report read-only
+    /// Import a sanitized KeygraphHQ/shannon Markdown, JSON, or SARIF 2.1.0 report read-only
     Shannon {
         #[arg(long, help = "Path to Shannon report file or deliverables directory")]
         input: PathBuf,
@@ -332,6 +332,16 @@ enum IntegrationsCommand {
         include_all: bool,
         #[arg(long, help = "Preview files without writing")]
         dry_run: bool,
+        #[arg(
+            long,
+            help = "Shallow-clone manifest upstream_url into a temp dir, run static audit, and install"
+        )]
+        fetch: bool,
+        #[arg(
+            long,
+            help = "Proceed past high-severity audit warnings when using --fetch after manual review"
+        )]
+        allow_audit_warnings: bool,
     },
 }
 
@@ -1001,15 +1011,31 @@ fn main() -> Result<()> {
                 dest,
                 include_all,
                 dry_run,
+                fetch,
+                allow_audit_warnings,
             } => {
-                let out = integrations::install_skill_pack(
-                    &repo_root,
-                    &id,
-                    source_dir.as_deref(),
-                    dest.as_deref(),
-                    include_all,
-                    dry_run,
-                )?;
+                let out = if fetch {
+                    if source_dir.is_some() {
+                        anyhow::bail!("cannot pass both --fetch and --source-dir");
+                    }
+                    integrations::fetch_audit_and_install_pack(
+                        &repo_root,
+                        &id,
+                        dest.as_deref(),
+                        include_all,
+                        dry_run,
+                        allow_audit_warnings,
+                    )?
+                } else {
+                    integrations::install_skill_pack(
+                        &repo_root,
+                        &id,
+                        source_dir.as_deref(),
+                        dest.as_deref(),
+                        include_all,
+                        dry_run,
+                    )?
+                };
                 println!("{}", serde_json::to_string_pretty(&out)?);
             }
         },
@@ -1890,6 +1916,32 @@ Test
             !serde_json::to_string(&jrep)
                 .unwrap()
                 .contains("abcdef1234567890")
+        );
+
+        // Native Shannon SARIF 2.1.0 format with Authorization: Token secret must parse, strip, and redact.
+        let sarif_fixture = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../integrations/shannon/fixtures/sample_shannon_report.sarif"
+        ));
+        let sarif_text = fs::read_to_string(sarif_fixture).unwrap();
+        let srep = shannon::parse_shannon_text("sample_shannon_report.sarif", &sarif_text).unwrap();
+        assert_eq!(srep.format, "shannon-sarif");
+        assert_eq!(srep.total_findings, 1);
+        assert_eq!(srep.findings[0].id, "INJECTION-01");
+        assert_eq!(srep.findings[0].severity, "HIGH");
+        assert_eq!(srep.findings[0].location, "api/routes/download.go:25");
+        assert!(srep.findings[0].cwes.contains(&"CWE-89".to_string()));
+        assert!(
+            srep.findings[0]
+                .cves
+                .contains(&"CVE-2025-12345".to_string())
+        );
+        assert_eq!(srep.total_exploit_blocks_stripped, 1);
+        assert!(srep.total_secrets_redacted >= 1);
+        assert!(
+            !serde_json::to_string(&srep)
+                .unwrap()
+                .contains("synthetic_token_value_12345")
         );
     }
 

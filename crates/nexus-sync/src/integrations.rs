@@ -343,3 +343,116 @@ pub fn install_skill_pack(
         "excluded_guardrail": manifest.excluded_skills,
     }))
 }
+
+pub fn fetch_audit_and_install_pack(
+    repo_root: &Path,
+    id: &str,
+    dest_dir: Option<&Path>,
+    include_all: bool,
+    dry_run: bool,
+    allow_audit_warnings: bool,
+) -> Result<Value> {
+    if !is_safe_segment(id) {
+        bail!("invalid integration id '{id}'");
+    }
+    let manifests = load_manifests(repo_root)?;
+    let manifest = manifests
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| anyhow::anyhow!("unknown integration '{id}'"))?;
+
+    if !manifest.upstream_url.starts_with("https://") {
+        bail!(
+            "refusing to fetch non-HTTPS upstream URL for '{id}': {}",
+            manifest.upstream_url
+        );
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_root = std::env::temp_dir().join(format!(
+        "artex-nexus-pack-{}-{}-{}",
+        id,
+        std::process::id(),
+        nonce
+    ));
+    struct CleanupDir(PathBuf);
+    impl Drop for CleanupDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fs::create_dir_all(&tmp_root).context("creating temp dir for skill pack fetch")?;
+    let _cleanup = CleanupDir(tmp_root.clone());
+    let clone_dir = tmp_root.join("repo");
+
+    let status = std::process::Command::new("git")
+        .args([
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "protocol.https.allow=always",
+            "clone",
+            "--depth",
+            "1",
+            "--",
+            &manifest.upstream_url,
+        ])
+        .arg(&clone_dir)
+        .status()
+        .context("running git clone for external skill pack")?;
+    if !status.success() {
+        bail!(
+            "git clone failed for {} (exit {:?})",
+            manifest.upstream_url,
+            status.code()
+        );
+    }
+
+    let skills_dir = clone_dir.join("skills");
+    if !skills_dir.is_dir() {
+        bail!(
+            "cloned repository {} does not contain a skills/ directory",
+            manifest.upstream_url
+        );
+    }
+
+    let audit = audit_skills_dir(&skills_dir)?;
+    let high_findings: Vec<&SkillAuditFinding> = audit
+        .findings
+        .iter()
+        .filter(|f| f.severity == "high")
+        .collect();
+    if !high_findings.is_empty() && !allow_audit_warnings {
+        bail!(
+            "audit of '{id}' reported {} high-severity finding(s); review with `nexus-sync integrations audit-skills` or pass --allow-audit-warnings after manual review (first: {}:{} [{}])",
+            high_findings.len(),
+            high_findings[0].file,
+            high_findings[0].line,
+            high_findings[0].rule
+        );
+    }
+
+    let mut result = install_skill_pack(
+        repo_root,
+        id,
+        Some(&skills_dir),
+        dest_dir,
+        include_all,
+        dry_run,
+    )?;
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("fetched_from".to_string(), json!(manifest.upstream_url));
+        obj.insert(
+            "audit_summary".to_string(),
+            json!({
+                "skills_scanned": audit.skills_scanned,
+                "findings_count": audit.findings_count,
+                "high_count": high_findings.len(),
+            }),
+        );
+    }
+    Ok(result)
+}

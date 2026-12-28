@@ -1,8 +1,8 @@
 # Audit Report: `elementalsouls/Claude-BugHunter`
 
 - **Repository**: https://github.com/elementalsouls/Claude-BugHunter
-- **Audited commit**: `f2fbee552cee50e7154e843220fed447db42cd98`
-- **Audit date**: `2026-12-21`
+- **Audited commit**: `1c58d981e247b141e3e8f72efcf57f046cc34bd9` (code/skills identical to `f2fbee552cee50e7154e843220fed447db42cd98`; verified diff only updated `assets/star-history-*.svg`)
+- **Audit date**: `2026-12-28`
 - **Status**: **Audited — Approved as opt-in curated skill pack (do not auto-vendor all 88 skills)**
 
 ## 1. Licensing Check
@@ -27,6 +27,10 @@
 
 ## 4. Recommended Install Workflow
 ```bash
+# One-command opt-in fetch, static audit gate, and install (with ATTRIBUTION.txt):
+./target/release/nexus-sync integrations install-pack claude-bughunter --fetch
+
+# Or from an existing local clone:
 git clone --depth 1 https://github.com/elementalsouls/Claude-BugHunter.git /tmp/cbh
 ./target/release/nexus-sync integrations audit-skills --dir /tmp/cbh/skills
 ./target/release/nexus-sync integrations install-pack claude-bughunter --source-dir /tmp/cbh/skills

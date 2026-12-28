@@ -53,7 +53,8 @@ try {
         foreach ($prop in $ov.PSObject.Properties) {
             $pkg.overrides | Add-Member -MemberType NoteProperty -Name $prop.Name -Value $prop.Value -Force
         }
-        $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path $pkgPath -Encoding UTF8
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($pkgPath, ($pkg | ConvertTo-Json -Depth 10), $utf8NoBom)
         npm install --ignore-scripts --no-audit --no-fund
         if ($LASTEXITCODE -ne 0) { throw "npm install with security overrides failed" }
     } elseif (-not (Test-Path "node_modules")) {

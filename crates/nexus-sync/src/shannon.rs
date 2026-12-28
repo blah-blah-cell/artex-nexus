@@ -67,7 +67,7 @@ fn secret_patterns() -> &'static [(&'static Regex, &'static str)] {
     STATIC_PATS.get_or_init(|| {
         let specs = [
             (
-                r"(?i)(Authorization\s*:\s*Bearer\s+)[A-Za-z0-9\-._~+/]+=*",
+                r"(?i)(Authorization\s*:\s*(?:Bearer|Token)\s+)[A-Za-z0-9\-._~+/]+=*",
                 "${1}[REDACTED]",
             ),
             (
@@ -381,8 +381,153 @@ pub fn parse_shannon_markdown(source: &str, text: &str) -> ShannonImportReport {
     }
 }
 
+pub fn parse_shannon_sarif(source: &str, val: &Value) -> Result<ShannonImportReport> {
+    let runs = val
+        .get("runs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("invalid SARIF: missing 'runs' array"))?;
+
+    let mut target: Option<String> = None;
+    let mut findings = Vec::new();
+
+    for run in runs {
+        if target.is_none()
+            && let Some(auto_id) = run
+                .get("automationDetails")
+                .and_then(|a| a.get("id"))
+                .and_then(Value::as_str)
+            && !auto_id.trim().is_empty()
+        {
+            target = Some(redact_sensitive_text(auto_id.trim()).0);
+        }
+
+        let Some(results) = run.get("results").and_then(Value::as_array) else {
+            continue;
+        };
+
+        for (idx, res) in results.iter().enumerate() {
+            let rule_id = res
+                .get("ruleId")
+                .and_then(Value::as_str)
+                .unwrap_or("shannon/miscellaneous");
+            let id = format!(
+                "{}-{:02}",
+                rule_id
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("SHN")
+                    .to_ascii_uppercase(),
+                idx + 1
+            );
+            let level = res
+                .get("level")
+                .and_then(Value::as_str)
+                .unwrap_or("warning");
+            let severity = match level.to_ascii_lowercase().as_str() {
+                "error" => "HIGH",
+                "warning" => "MEDIUM",
+                "note" => "LOW",
+                _ => "UNKNOWN",
+            };
+
+            let msg_text = res
+                .get("message")
+                .and_then(|m| m.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or("Untitled SARIF Finding");
+            let msg_md = res
+                .get("message")
+                .and_then(|m| m.get("markdown"))
+                .and_then(Value::as_str)
+                .unwrap_or(msg_text);
+
+            let title = msg_text
+                .split('.')
+                .next()
+                .unwrap_or(msg_text)
+                .trim()
+                .chars()
+                .take(160)
+                .collect::<String>();
+
+            let mut location = String::new();
+            let mut loc_notes = Vec::new();
+            if let Some(locs) = res.get("locations").and_then(Value::as_array)
+                && let Some(first) = locs.first()
+            {
+                if let Some(uri) = first
+                    .get("physicalLocation")
+                    .and_then(|p| p.get("artifactLocation"))
+                    .and_then(|a| a.get("uri"))
+                    .and_then(Value::as_str)
+                {
+                    let line = first
+                        .get("physicalLocation")
+                        .and_then(|p| p.get("region"))
+                        .and_then(|r| r.get("startLine"))
+                        .and_then(Value::as_u64);
+                    location = match line {
+                        Some(ln) => format!("{uri}:{ln}"),
+                        None => uri.to_string(),
+                    };
+                }
+                if let Some(note) = first
+                    .get("message")
+                    .and_then(|m| m.get("text"))
+                    .and_then(Value::as_str)
+                {
+                    loc_notes.push(note);
+                }
+            }
+            if location.is_empty()
+                && let Some(wr) = res.get("webRequest")
+            {
+                let method = wr.get("method").and_then(Value::as_str).unwrap_or("");
+                let tgt = wr.get("target").and_then(Value::as_str).unwrap_or("");
+                if !tgt.is_empty() {
+                    location = format!("{method} {tgt}").trim().to_string();
+                }
+            }
+
+            let mut fields = HashMap::new();
+            fields.insert("severity".to_string(), severity.to_string());
+            fields.insert("location".to_string(), location);
+            fields.insert("overview".to_string(), msg_text.to_string());
+
+            let extra = loc_notes.join(" ");
+            let body = format!("{msg_md}\n{extra}");
+            findings.push(finalize_finding(
+                id,
+                title,
+                format!("SARIF ({rule_id})"),
+                &fields,
+                &body,
+            ));
+        }
+    }
+
+    let total_exploit_blocks_stripped = findings.iter().map(|f| f.exploited_blocks_stripped).sum();
+    let total_secrets_redacted = findings.iter().map(|f| f.secrets_redacted).sum();
+    let total_findings = findings.len();
+
+    Ok(ShannonImportReport {
+        source: source.to_string(),
+        format: "shannon-sarif".to_string(),
+        target,
+        assessment_date: None,
+        total_findings,
+        skipped_blocked_findings: 0,
+        total_exploit_blocks_stripped,
+        total_secrets_redacted,
+        findings,
+    })
+}
+
 pub fn parse_shannon_json(source: &str, text: &str) -> Result<ShannonImportReport> {
     let val: Value = serde_json::from_str(text).context("parsing Shannon JSON report")?;
+    if val.get("runs").is_some_and(Value::is_array) {
+        return parse_shannon_sarif(source, &val);
+    }
     let target = val
         .get("target")
         .or_else(|| val.get("target_url"))
@@ -480,7 +625,9 @@ pub fn parse_shannon_text(source: &str, text: &str) -> Result<ShannonImportRepor
         );
     }
     let trimmed = text.trim_start();
-    if source.to_ascii_lowercase().ends_with(".json")
+    let lower = source.to_ascii_lowercase();
+    if lower.ends_with(".json")
+        || lower.ends_with(".sarif")
         || trimmed.starts_with('{')
         || trimmed.starts_with('[')
     {
@@ -618,10 +765,30 @@ pub fn cmd_import_shannon(
         if preferred.is_file() {
             preferred
         } else {
-            bail!(
-                "directory {} does not contain comprehensive_security_assessment_report.md; pass a specific .md or .json file",
-                input.display()
-            );
+            let mut sarif_match = None;
+            if let Ok(entries) = fs::read_dir(input) {
+                let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+                paths.sort();
+                for p in paths {
+                    let name = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if p.is_file() && (name.ends_with(".sarif") || name.ends_with(".sarif.json")) {
+                        sarif_match = Some(p);
+                        break;
+                    }
+                }
+            }
+            if let Some(p) = sarif_match {
+                p
+            } else {
+                bail!(
+                    "directory {} does not contain comprehensive_security_assessment_report.md or a *.sarif report; pass a specific .md, .json, or .sarif file",
+                    input.display()
+                );
+            }
         }
     } else {
         input.to_path_buf()

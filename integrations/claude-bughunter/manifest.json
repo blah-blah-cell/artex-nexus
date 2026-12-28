@@ -3,12 +3,12 @@
   "name": "Claude-BugHunter (Curated Web Bug-Hunt Pack)",
   "upstream_repo": "elementalsouls/Claude-BugHunter",
   "upstream_url": "https://github.com/elementalsouls/Claude-BugHunter",
-  "pinned_ref": "f2fbee552cee50e7154e843220fed447db42cd98",
+  "pinned_ref": "1c58d981e247b141e3e8f72efcf57f046cc34bd9",
   "license": "MIT",
   "content_license": "CC-BY-4.0",
   "tier": "skill-pack",
   "audit_status": "audited",
-  "audit_date": "2026-12-21",
+  "audit_date": "2026-12-28",
   "audit_notes": "Dual-licensed: MIT (code) and CC BY 4.0 (skill/doc content). Audited 88 skills, 17 commands, scripts/, and mcp/hackerone/server.py. No malicious payloads or remote shell pipes found. Excluded hunt-captcha-bypass (anti-bot guardrail), omnibus duplicates (bug-bounty, bb-local-toolkit), and out-of-focus web3/meme-coin packs from the default curated subset. Users install opt-in from a local clone with CC BY 4.0 attribution preserved.",
   "requires_scope": true,
   "attribution": "Curated skills adapted/installed from elementalsouls/Claude-BugHunter (https://github.com/elementalsouls/Claude-BugHunter) — code MIT, skill content CC BY 4.0, Copyright Sachin Sharma.",
@@ -42,5 +42,5 @@
     "evidence-hygiene",
     "optional-hackerone-mcp"
   ],
-  "install_hint": "git clone --depth 1 https://github.com/elementalsouls/Claude-BugHunter.git /tmp/cbh && nexus-sync integrations audit-skills --dir /tmp/cbh/skills && nexus-sync integrations install-pack claude-bughunter --source-dir /tmp/cbh/skills"
+  "install_hint": "nexus-sync integrations install-pack claude-bughunter --fetch"
 }
