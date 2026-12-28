@@ -30,6 +30,7 @@ config/*.local.yaml
 config/*-lab.yaml
 mcp_client.py
 *.sarif
+!integrations/*/fixtures/*.sarif
 *.pem
 *.key
 id_rsa*

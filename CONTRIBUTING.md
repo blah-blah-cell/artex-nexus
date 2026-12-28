@@ -53,7 +53,7 @@ To add a format:
    `crates/nexus-sync/src/scan.rs`), or directory scans will never find it.
 3. Bump every format count so the docs stay true: the `scan --path` help text
    in `crates/nexus-sync/src/main.rs` ("Target directory or lockfile
-   (12 formats)"), the `scan_project_lockfiles` tool description in
+   (13 formats)"), the `scan_project_lockfiles` tool description in
    `crates/cve-intel-mcp/src/main.rs`, and the scanner line in `README.md`.
    Check `SETUP.md` for a format list too before opening the pull request.
 

@@ -8,6 +8,12 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
+# Upstream sashiko v0.9.11 uses Unix-only APIs (rustix::process, CommandExt::process_group,
+# MetadataExt::uid, OpenOptionsExt::mode) and does not compile natively on Windows.
+if ($env:OS -eq "Windows_NT") {
+    throw "sashiko v0.9.11 requires Unix APIs and cannot compile natively on Windows. Run scripts/build-sashiko.sh inside WSL, Linux, or Kali instead."
+}
+
 Push-Location $RepoRoot
 try {
     if ((Test-Path ".git") -and -not (Test-Path "vendor\sashiko\Cargo.toml")) {

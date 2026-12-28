@@ -487,6 +487,39 @@ pub fn parse_manifest_file(path: &Path) -> ParsedManifest {
                 out.parse_error = Some(format!("invalid JSON: {e}"));
             }
         },
+        "Gemfile.lock" => {
+            let mut in_specs = false;
+            for line in raw.lines() {
+                let trimmed = line.trim();
+                if trimmed == "specs:" {
+                    in_specs = true;
+                    continue;
+                }
+                if !line.starts_with(' ') && !trimmed.is_empty() {
+                    in_specs = false;
+                    continue;
+                }
+                if in_specs
+                    && line.starts_with("    ")
+                    && !line.starts_with("      ")
+                    && let Some((name, rest)) = trimmed.split_once(" (")
+                    && let Some(ver) = rest.strip_suffix(')')
+                {
+                    let ver_clean = ver.trim();
+                    if !name.is_empty()
+                        && !ver_clean.is_empty()
+                        && !ver_clean.contains(' ')
+                        && ver_clean.chars().next().is_some_and(|c| c.is_ascii_digit())
+                    {
+                        out.deps.push((
+                            "RubyGems".to_string(),
+                            name.trim().to_string(),
+                            ver_clean.to_string(),
+                        ));
+                    }
+                }
+            }
+        }
         "pom.xml" => {
             let props = parse_pom_properties(raw);
             let re = pom_regexes();
@@ -668,6 +701,7 @@ pub fn cmd_scan(
                                 | "go.mod"
                                 | "Cargo.lock"
                                 | "composer.lock"
+                                | "Gemfile.lock"
                                 | "pom.xml"
                         )
                     )

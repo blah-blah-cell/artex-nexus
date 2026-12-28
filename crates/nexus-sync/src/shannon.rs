@@ -827,3 +827,172 @@ pub fn cmd_import_shannon(
     }
     Ok(())
 }
+
+pub fn parse_nuclei_jsonl(source: &str, text: &str) -> Result<ShannonImportReport> {
+    if text.len() > MAX_REPORT_BYTES {
+        bail!("Nuclei report exceeds {} byte safety cap", MAX_REPORT_BYTES);
+    }
+    let mut findings = Vec::new();
+    for (idx, raw_line) in text.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let item: Value = serde_json::from_str(line)
+            .with_context(|| format!("parsing Nuclei JSONL line {}", idx + 1))?;
+        let template_id = item
+            .get("template-id")
+            .or_else(|| item.get("templateID"))
+            .and_then(Value::as_str)
+            .unwrap_or("nuclei-finding");
+        let info = item.get("info").unwrap_or(&Value::Null);
+        let title = info
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or(template_id);
+        let severity = info
+            .get("severity")
+            .and_then(Value::as_str)
+            .unwrap_or("UNKNOWN");
+        let location = item
+            .get("matched-at")
+            .or_else(|| item.get("host"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let description = info
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let remediation = info
+            .get("remediation")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+
+        let mut extra_ids = Vec::new();
+        if let Some(cls) = info.get("classification") {
+            for key in ["cve-id", "cwe-id"] {
+                if let Some(val) = cls.get(key) {
+                    if let Some(s) = val.as_str() {
+                        extra_ids.push(s.to_string());
+                    } else if let Some(arr) = val.as_array() {
+                        for entry in arr {
+                            if let Some(s) = entry.as_str() {
+                                extra_ids.push(s.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut fields = HashMap::new();
+        fields.insert("severity".to_string(), severity.to_string());
+        fields.insert("location".to_string(), location.to_string());
+        fields.insert("overview".to_string(), description.to_string());
+        fields.insert("remediation".to_string(), remediation.to_string());
+
+        let body = format!("{description}\n{}", extra_ids.join(" "));
+        findings.push(finalize_finding(
+            format!("{}-{}", template_id.to_ascii_uppercase(), idx + 1),
+            title.to_string(),
+            "Nuclei JSONL".to_string(),
+            &fields,
+            &body,
+        ));
+    }
+
+    let total_exploit_blocks_stripped = findings.iter().map(|f| f.exploited_blocks_stripped).sum();
+    let total_secrets_redacted = findings.iter().map(|f| f.secrets_redacted).sum();
+    let total_findings = findings.len();
+
+    Ok(ShannonImportReport {
+        source: source.to_string(),
+        format: "nuclei-jsonl".to_string(),
+        target: None,
+        assessment_date: None,
+        total_findings,
+        skipped_blocked_findings: 0,
+        total_exploit_blocks_stripped,
+        total_secrets_redacted,
+        findings,
+    })
+}
+
+pub fn cmd_import_sarif(
+    input: &Path,
+    db: Option<&Path>,
+    sarif_out: Option<&Path>,
+    as_markdown: bool,
+) -> Result<()> {
+    let meta =
+        fs::metadata(input).with_context(|| format!("reading metadata for {}", input.display()))?;
+    if meta.len() > MAX_REPORT_BYTES as u64 {
+        bail!(
+            "SARIF report {} exceeds {} byte safety cap",
+            input.display(),
+            MAX_REPORT_BYTES
+        );
+    }
+    let text = fs::read_to_string(input)
+        .with_context(|| format!("reading SARIF report {}", input.display()))?;
+    let val: Value = serde_json::from_str(&text)
+        .with_context(|| format!("parsing SARIF JSON {}", input.display()))?;
+    let mut report = parse_shannon_sarif(&input.display().to_string(), &val)?;
+    report.format = "sarif-2.1.0".to_string();
+    if let Some(db_path) = db {
+        enrich_with_cve_db(&mut report, db_path)?;
+    }
+    if let Some(sarif_path) = sarif_out {
+        let sarif = build_shannon_sarif(&report);
+        fs::write(sarif_path, serde_json::to_string_pretty(&sarif)?)
+            .with_context(|| format!("writing SARIF report to {}", sarif_path.display()))?;
+        eprintln!(
+            "[+] Wrote sanitized SARIF 2.1.0 report to {}",
+            sarif_path.display()
+        );
+    }
+    if as_markdown {
+        print!("{}", render_shannon_markdown(&report));
+    } else {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    }
+    Ok(())
+}
+
+pub fn cmd_import_nuclei(
+    input: &Path,
+    db: Option<&Path>,
+    sarif_out: Option<&Path>,
+    as_markdown: bool,
+) -> Result<()> {
+    let meta =
+        fs::metadata(input).with_context(|| format!("reading metadata for {}", input.display()))?;
+    if meta.len() > MAX_REPORT_BYTES as u64 {
+        bail!(
+            "Nuclei report {} exceeds {} byte safety cap",
+            input.display(),
+            MAX_REPORT_BYTES
+        );
+    }
+    let text = fs::read_to_string(input)
+        .with_context(|| format!("reading Nuclei report {}", input.display()))?;
+    let mut report = parse_nuclei_jsonl(&input.display().to_string(), &text)?;
+    if let Some(db_path) = db {
+        enrich_with_cve_db(&mut report, db_path)?;
+    }
+    if let Some(sarif_path) = sarif_out {
+        let sarif = build_shannon_sarif(&report);
+        fs::write(sarif_path, serde_json::to_string_pretty(&sarif)?)
+            .with_context(|| format!("writing SARIF report to {}", sarif_path.display()))?;
+        eprintln!(
+            "[+] Wrote sanitized SARIF 2.1.0 report to {}",
+            sarif_path.display()
+        );
+    }
+    if as_markdown {
+        print!("{}", render_shannon_markdown(&report));
+    } else {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    }
+    Ok(())
+}

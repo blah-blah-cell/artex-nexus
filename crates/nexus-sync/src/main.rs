@@ -126,7 +126,7 @@ enum Command {
         #[arg(
             long,
             default_value = ".",
-            help = "Target directory or lockfile (12 formats)"
+            help = "Target directory or lockfile (13 formats)"
         )]
         path: PathBuf,
         #[arg(
@@ -291,6 +291,36 @@ enum ImportCommand {
     /// Import a sanitized KeygraphHQ/shannon Markdown, JSON, or SARIF 2.1.0 report read-only
     Shannon {
         #[arg(long, help = "Path to Shannon report file or deliverables directory")]
+        input: PathBuf,
+        #[arg(
+            long,
+            env = "CVE_DB_PATH",
+            help = "Optional SQLite CVE DB path to enrich referenced CVE IDs"
+        )]
+        db: Option<PathBuf>,
+        #[arg(long, help = "Write sanitized SARIF 2.1.0 output to this file")]
+        sarif: Option<PathBuf>,
+        #[arg(long, help = "Print sanitized Markdown summary instead of JSON")]
+        markdown: bool,
+    },
+    /// Import any SARIF 2.1.0 report (Semgrep, CodeQL, Trivy, Gitleaks, Shannon) read-only
+    Sarif {
+        #[arg(long, help = "Path to SARIF 2.1.0 file")]
+        input: PathBuf,
+        #[arg(
+            long,
+            env = "CVE_DB_PATH",
+            help = "Optional SQLite CVE DB path to enrich referenced CVE IDs"
+        )]
+        db: Option<PathBuf>,
+        #[arg(long, help = "Write sanitized SARIF 2.1.0 output to this file")]
+        sarif: Option<PathBuf>,
+        #[arg(long, help = "Print sanitized Markdown summary instead of JSON")]
+        markdown: bool,
+    },
+    /// Import a Nuclei JSONL scan output read-only (redacts secrets, enriches CVEs, exports SARIF)
+    Nuclei {
+        #[arg(long, help = "Path to Nuclei JSONL file")]
         input: PathBuf,
         #[arg(
             long,
@@ -995,6 +1025,18 @@ fn main() -> Result<()> {
                 sarif,
                 markdown,
             } => shannon::cmd_import_shannon(&input, db.as_deref(), sarif.as_deref(), markdown)?,
+            ImportCommand::Sarif {
+                input,
+                db,
+                sarif,
+                markdown,
+            } => shannon::cmd_import_sarif(&input, db.as_deref(), sarif.as_deref(), markdown)?,
+            ImportCommand::Nuclei {
+                input,
+                db,
+                sarif,
+                markdown,
+            } => shannon::cmd_import_nuclei(&input, db.as_deref(), sarif.as_deref(), markdown)?,
         },
         Command::Integrations { repo_root, action } => match action {
             IntegrationsCommand::List => {
@@ -1942,6 +1984,61 @@ Test
             !serde_json::to_string(&srep)
                 .unwrap()
                 .contains("synthetic_token_value_12345")
+        );
+
+        // Nuclei JSONL format with secret + CVE/CWE classification must normalize and redact.
+        let nuclei_jsonl = json!({
+            "template-id": "cve-2024-99999",
+            "matched-at": "https://app.example.test/api",
+            "info": {
+                "name": "Example Header Exposure",
+                "severity": "high",
+                "description": "Leaked Authorization: Token supersecret_nuclei_tok",
+                "remediation": "Strip debug headers.",
+                "classification": {
+                    "cve-id": ["CVE-2024-99999"],
+                    "cwe-id": ["CWE-200"]
+                }
+            }
+        })
+        .to_string();
+        let nrep = shannon::parse_nuclei_jsonl("scan.jsonl", &nuclei_jsonl).unwrap();
+        assert_eq!(nrep.format, "nuclei-jsonl");
+        assert_eq!(nrep.total_findings, 1);
+        assert_eq!(nrep.findings[0].severity, "HIGH");
+        assert!(
+            nrep.findings[0]
+                .cves
+                .contains(&"CVE-2024-99999".to_string())
+        );
+        assert!(nrep.findings[0].cwes.contains(&"CWE-200".to_string()));
+        assert!(nrep.total_secrets_redacted >= 1);
+        assert!(
+            !serde_json::to_string(&nrep)
+                .unwrap()
+                .contains("supersecret_nuclei_tok")
+        );
+
+        // Gemfile.lock parser extracts top-level pinned RubyGems specs only.
+        let gdir = tempfile::tempdir().unwrap();
+        let gpath = gdir.path().join("Gemfile.lock");
+        let gemfile_lock = "GEM\n  remote: https://rubygems.org/\n  specs:\n    rails (7.1.3.4)\n      activesupport (= 7.1.3.4)\n    nokogiri (1.16.5)\n\nPLATFORMS\n  x86_64-linux\n";
+        fs::write(&gpath, gemfile_lock).unwrap();
+        let gparsed = parse_dependencies_from_file(&gpath);
+        assert_eq!(
+            gparsed,
+            vec![
+                (
+                    "RubyGems".to_string(),
+                    "rails".to_string(),
+                    "7.1.3.4".to_string()
+                ),
+                (
+                    "RubyGems".to_string(),
+                    "nokogiri".to_string(),
+                    "1.16.5".to_string()
+                ),
+            ]
         );
     }
 

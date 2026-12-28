@@ -60,6 +60,7 @@ try {
     } elseif (-not (Test-Path "node_modules")) {
         npm ci --ignore-scripts
     }
+    if (Test-Path ".next") { Remove-Item -Recurse -Force ".next" }
     $env:NEXT_EXPORT = "1"
     $env:NEXT_TELEMETRY_DISABLED = "1"
     npx next build
